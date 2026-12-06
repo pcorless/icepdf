@@ -277,7 +277,8 @@ public final class UrlLoadOptions {
         }
 
         /**
-         * Adds a header to every request, such as {@code Authorization}.
+         * Adds a header to every request, such as {@code Authorization}. The headers go only to the origin
+         * (scheme, host and port) of the URL given: a redirect elsewhere is followed without them.
          */
         public Builder header(String name, String value) {
             headers.put(Objects.requireNonNull(name), Objects.requireNonNull(value));
@@ -286,7 +287,10 @@ public final class UrlLoadOptions {
 
         /**
          * @param httpClient the client to send requests with: for a proxy, an authenticator, cookies or TLS
-         *                   settings. It should follow redirects.
+         *                   settings. Build it with {@code HttpClient.Redirect.NEVER}: redirects are followed
+         *                   here, where the {@link #header headers} are dropped on leaving their origin. A client
+         *                   that follows redirects itself sends them wherever a redirect points; the JDK client
+         *                   drops only {@code Authorization} and {@code Cookie} when the host changes.
          */
         public Builder httpClient(HttpClient httpClient) {
             this.httpClient = httpClient;

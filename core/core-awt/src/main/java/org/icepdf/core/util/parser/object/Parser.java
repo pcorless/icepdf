@@ -60,6 +60,12 @@ public class Parser {
     //                                                         s    t    a    r   t    x    r    e    f
     private static final byte[] START_XREF_MARKER = new byte[]{115, 116, 97, 114, 116, 120, 114, 101, 102};
 
+    /**
+     * A stream's /Length past this is checked, by fetching where its endstream should be, before the stream is
+     * fetched from a range source.
+     */
+    private static final int LENGTH_CHECK_THRESHOLD = 256 * 1024;
+
     private final Library library;
 
     public Parser(Library library) {
@@ -132,8 +138,19 @@ public class Parser {
             // a negative /Length is as good as none; the zero-length recovery below measures the stream instead
             int streamLength = Math.max(0, getLength(objectData));
             if (source != null) {
-                // the stream's bytes and the endstream after them; binary data can hold a stray endobj
-                source.ensure(streamOffsetStart, (long) streamLength + END_STREAM_MARKER.length + 32);
+                // The stream's bytes and the endstream after them; binary data can hold a stray endobj. A big
+                // /Length is checked first, by fetching just where its endstream should be: a wrong one (common
+                // enough) would otherwise fetch everything up to it, as much as the rest of the document, and the
+                // recovery below measures the stream from the endstream it does have instead.
+                long tail = (long) streamOffsetStart + streamLength;
+                if (streamLength <= LENGTH_CHECK_THRESHOLD) {
+                    source.ensure(streamOffsetStart, (long) streamLength + END_STREAM_MARKER.length + 32);
+                } else if (tail < byteBuffer.limit()) {
+                    source.ensure((int) tail, END_STREAM_MARKER.length + 32);
+                    if (endStreamFollows(byteBuffer, tail)) {
+                        source.ensure(streamOffsetStart, streamLength);
+                    }
+                }
             }
             // some writers get /Length wrong (or point it past the end of the file); when it doesn't land on
             // endstream, measure the stream up to the endstream marker instead.

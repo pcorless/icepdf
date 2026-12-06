@@ -344,7 +344,8 @@ public class Document {
         }
         HttpClient client = options.getHttpClient();
         if (client == null) {
-            HttpClient.Builder builder = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL);
+            // redirects are followed by HttpRangeFetcher, which drops the caller's headers on leaving their origin
+            HttpClient.Builder builder = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER);
             if (options.getConnectTimeout() != null) {
                 builder.connectTimeout(options.getConnectTimeout());
             }

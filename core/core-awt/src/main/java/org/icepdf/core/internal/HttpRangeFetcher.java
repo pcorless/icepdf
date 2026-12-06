@@ -22,6 +22,7 @@ import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
@@ -38,11 +39,14 @@ import java.util.regex.Pattern;
  */
 public final class HttpRangeFetcher implements RangeFetcher {
 
-    private static final Pattern CONTENT_RANGE = Pattern.compile("bytes\\s+(\\d+)-(\\d+)/(\\d+)");
+    private static final Pattern CONTENT_RANGE = Pattern.compile("bytes\\s+(\\d{1,18})-(\\d{1,18})/(\\d{1,18})");
 
     /** Tries after a 429 or 503 answer before the range fails. */
     static final int BUSY_RETRIES = 2;
     static final long MAX_RETRY_PAUSE_MILLIS = 10_000;
+
+    /** Redirects followed for one request before it fails. */
+    static final int MAX_REDIRECTS = 5;
 
     private final HttpClient client;
     private final URI uri;
@@ -96,10 +100,9 @@ public final class HttpRangeFetcher implements RangeFetcher {
      */
     public static Opened open(HttpClient client, URI uri, Map<String, String> headers, Duration requestTimeout,
                               int firstChunk) throws IOException {
-        HttpRequest request = request(uri, headers, requestTimeout)
-                .header("Range", "bytes=0-" + (firstChunk - 1))
-                .build();
-        HttpResponse<byte[]> response = send(client, request);
+        Endpoint endpoint = new Endpoint(uri, headers);
+        HttpResponse<byte[]> response = send(client, endpoint, requestTimeout, "bytes=0-" + (firstChunk - 1),
+                BoundedBody.forRange(firstChunk));
         int status = response.statusCode();
         HttpHeaders responseHeaders = response.headers();
         boolean encoded = responseHeaders.firstValue("Content-Encoding")
@@ -112,12 +115,14 @@ public final class HttpRangeFetcher implements RangeFetcher {
                 byte[] bytes = response.body();
                 long expected = Long.parseLong(m.group(2)) + 1;
                 if (bytes.length == expected) {
-                    return new Opened(new HttpRangeFetcher(client, uri, headers, requestTimeout, total),
-                            bytes, null);
+                    // later ranges go straight to where this one was answered, with the headers still owed
+                    // there, rather than through the redirect again
+                    return new Opened(new HttpRangeFetcher(client, endpoint.uri, endpoint.headers,
+                            requestTimeout, total), bytes, null);
                 }
             }
             // a partial answer we can't place: ask again for everything
-            return new Opened(null, null, fetchAll(client, uri, headers, requestTimeout));
+            return new Opened(null, null, fetchAll(client, endpoint.uri, endpoint.headers, requestTimeout));
         }
         if (status >= 200 && status < 300) {
             // the server ignored the range and sent the document
@@ -131,7 +136,8 @@ public final class HttpRangeFetcher implements RangeFetcher {
      */
     public static byte[] fetchAll(HttpClient client, URI uri, Map<String, String> headers, Duration timeout)
             throws IOException {
-        HttpResponse<byte[]> response = send(client, request(uri, headers, timeout).build());
+        HttpResponse<byte[]> response = send(client, new Endpoint(uri, headers), timeout, null,
+                BoundedBody.forDocument());
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
             throw new IOException("HTTP " + response.statusCode() + " for " + uri);
         }
@@ -150,15 +156,93 @@ public final class HttpRangeFetcher implements RangeFetcher {
     }
 
     /**
+     * Where requests go and the caller's headers that go with them. Following a redirect to another origin
+     * drops the headers: they were meant for the server the caller named.
+     */
+    static final class Endpoint {
+        URI uri;
+        Map<String, String> headers;
+
+        Endpoint(URI uri, Map<String, String> headers) {
+            this.uri = uri;
+            this.headers = headers;
+        }
+    }
+
+    /**
+     * Sends a request, following redirects here rather than in the client, and waits for the answer.
+     * <p>
+     * The client is built not to follow redirects (see {@code Document.setUrl}) because it would send the
+     * caller's headers on to wherever a redirect points: the JDK client drops Authorization and Cookie on a
+     * redirect to another host, but not an API key in a header of the caller's own. Here a redirect to
+     * another origin drops all of them, one from https to http is refused, and at most {@link #MAX_REDIRECTS}
+     * are followed. The endpoint is left at the last one, for later requests to go to directly.
+     */
+    static HttpResponse<byte[]> send(HttpClient client, Endpoint endpoint, Duration timeout, String range,
+                                     HttpResponse.BodyHandler<byte[]> body) throws IOException {
+        for (int redirects = 0; ; redirects++) {
+            HttpRequest.Builder builder = request(endpoint.uri, endpoint.headers, timeout);
+            if (range != null) {
+                builder.header("Range", range);
+            }
+            HttpResponse<byte[]> response = send(client, builder.build(), body);
+            String location = isRedirect(response.statusCode())
+                    ? response.headers().firstValue("Location").orElse(null) : null;
+            if (location == null) {
+                return response;
+            }
+            if (redirects >= MAX_REDIRECTS) {
+                throw new RangeFetchException("Too many redirects from " + endpoint.uri, null);
+            }
+            URI next;
+            try {
+                next = endpoint.uri.resolve(location.trim());
+            } catch (IllegalArgumentException e) {
+                throw new RangeFetchException("Bad redirect from " + endpoint.uri + ": " + location, e);
+            }
+            String scheme = next.getScheme() == null ? "" : next.getScheme().toLowerCase(Locale.ROOT);
+            if (!scheme.equals("http") && !scheme.equals("https")) {
+                throw new RangeFetchException("Redirect from " + endpoint.uri + " to " + next + " not followed", null);
+            }
+            if (scheme.equals("http") && "https".equalsIgnoreCase(endpoint.uri.getScheme())) {
+                throw new RangeFetchException("Redirect from " + endpoint.uri + " to insecure " + next
+                        + " not followed", null);
+            }
+            if (!sameOrigin(endpoint.uri, next)) {
+                endpoint.headers = Map.of();
+            }
+            endpoint.uri = next;
+        }
+    }
+
+    private static boolean isRedirect(int status) {
+        return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
+    }
+
+    static boolean sameOrigin(URI a, URI b) {
+        return String.valueOf(a.getScheme()).equalsIgnoreCase(String.valueOf(b.getScheme()))
+                && String.valueOf(a.getHost()).equalsIgnoreCase(String.valueOf(b.getHost()))
+                && port(a) == port(b);
+    }
+
+    private static int port(URI uri) {
+        if (uri.getPort() >= 0) {
+            return uri.getPort();
+        }
+        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
+    }
+
+    /**
      * Sends a request and waits for the answer without heeding interrupts: a renderer that cancels its page
      * interrupts its thread, and the bytes it was waiting for are worth keeping (they're read like a slow disk
-     * read). The thread stays interrupted for its caller to see. The request timeout bounds the wait.
+     * read). The thread stays interrupted for its caller to see. The request timeout bounds the wait, and the
+     * body handler how much of the answer is read.
      */
-    private static HttpResponse<byte[]> send(HttpClient client, HttpRequest request) throws IOException {
+    private static HttpResponse<byte[]> send(HttpClient client, HttpRequest request,
+                                             HttpResponse.BodyHandler<byte[]> body) throws IOException {
         try {
-            // a body is a chunk, or the whole document read anyway; byte arrays also keep clear of JDK 11's
-            // response InputStream, whose internal assertion fails under -ea
-            return client.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray()).join();
+            // byte arrays keep clear of JDK 11's response InputStream, whose internal assertion fails under -ea
+            return client.sendAsync(request, body).join();
         } catch (CompletionException | CancellationException e) {
             Throwable cause = e.getCause() != null ? e.getCause() : e;
             throw new RangeFetchException("Could not fetch " + request.uri() + ": " + cause, cause);
@@ -194,10 +278,9 @@ public final class HttpRangeFetcher implements RangeFetcher {
     @Override
     public void fetch(long from, byte[] target, int offset, int count, FetchAttempt attempt) throws IOException {
         long last = from + count - 1;
-        HttpRequest request = request(uri, headers, requestTimeout)
-                .header("Range", "bytes=" + from + "-" + last)
-                .build();
-        HttpResponse<byte[]> response = send(client, request);
+        String range = "bytes=" + from + "-" + last;
+        Endpoint endpoint = new Endpoint(uri, headers);
+        HttpResponse<byte[]> response = send(client, endpoint, requestTimeout, range, BoundedBody.forRange(count));
         attempt.status = response.statusCode();
         // a server that says it's busy gets a pause, as long as it asks for (within reason), then another try
         for (int retry = 1; retry <= BUSY_RETRIES && isBusy(response.statusCode()); retry++) {
@@ -205,7 +288,7 @@ public final class HttpRangeFetcher implements RangeFetcher {
             Uninterruptibly.sleep(pause);
             attempt.retries = retry;
             attempt.retryWaitMillis += pause;
-            response = send(client, request);
+            response = send(client, endpoint, requestTimeout, range, BoundedBody.forRange(count));
             attempt.status = response.statusCode();
         }
         if (response.statusCode() != 206) {

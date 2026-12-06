@@ -17,11 +17,12 @@ package org.icepdf.core.internal;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.MappedByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import org.icepdf.core.pobjects.FetchStats;
 import org.icepdf.core.pobjects.FetchStats.Initiator;
 
@@ -86,7 +87,7 @@ public final class RangeCache {
     // the requests out at once, from every thread reading the document
     private final Semaphore permits;
     private final File file;
-    private final RandomAccessFile randomAccessFile;
+    private final FileChannel channel;
     private final MappedByteBuffer mapped;
 
     // guarded by this
@@ -137,6 +138,9 @@ public final class RangeCache {
      * @param fetcher   the source of the bytes; the cache closes it
      * @param chunkSize the read-ahead of a range read ({@link #ensure})
      */
+    /** The most one request asks for, unless the chunk is bigger. */
+    static final int MAX_REQUEST_BYTES = 4 * 1024 * 1024;
+
     public RangeCache(RangeFetcher fetcher, int chunkSize) throws IOException {
         this(fetcher, chunkSize, BLOCK_SIZE, DEFAULT_PROBE_SIZE, DEFAULT_MAX_CONCURRENT);
     }
@@ -163,18 +167,23 @@ public final class RangeCache {
         this.maxConcurrent = Math.max(1, maxConcurrent);
         this.permits = new Semaphore(this.maxConcurrent, true);
         this.present = new BitSet(blockCount);
-        file = Files.createTempFile("icepdf-range", ".pdf").toFile();
+        // The length is the server's say-so, up to 2 GB, so the file must cost disk only for the blocks written.
+        // That is the default on the usual Unix file systems; NTFS makes a sparse file only when asked, at
+        // creation, so the name is reserved and the file created again with the SPARSE hint.
+        Path path = Files.createTempFile("icepdf-range", ".pdf");
+        file = path.toFile();
         file.deleteOnExit();
-        RandomAccessFile raf = null;
+        FileChannel opened = null;
         try {
-            raf = new RandomAccessFile(file, "rw");
-            // a sparse file on the usual file systems: disk is used only by the blocks written
-            raf.setLength(length);
-            mapped = raf.getChannel().map(FileChannel.MapMode.READ_WRITE, 0, length);
-            randomAccessFile = raf;
+            Files.delete(path);
+            opened = FileChannel.open(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.SPARSE,
+                    StandardOpenOption.READ, StandardOpenOption.WRITE);
+            // mapping past the end extends the file to the length
+            mapped = opened.map(FileChannel.MapMode.READ_WRITE, 0, length);
+            channel = opened;
         } catch (IOException | RuntimeException e) {
-            if (raf != null) {
-                raf.close();
+            if (opened != null) {
+                opened.close();
             }
             file.delete();
             throw e;
@@ -539,10 +548,44 @@ public final class RangeCache {
     }
 
     /**
+     * Fetches a request's runs, in spans of at most {@link #MAX_REQUEST_BYTES}.
+     */
+    private void fetchRequest(List<int[]> runs, Initiator initiator) throws IOException {
+        // No request is bigger than MAX_REQUEST_BYTES (or a chunk, if that's bigger). The runs come from a
+        // window or a /Length, the document's say-so, and one request reads its answer whole into the heap
+        // before it's written to the file: a stream with a wrong /Length could ask for most of a 2 GB document
+        // at once. A longer span goes as several requests in turn.
+        int maxBlocks = Math.max(1, Math.max(MAX_REQUEST_BYTES, chunkSize) / blockSize);
+        List<int[]> piece = new ArrayList<>();
+        int pieceStart = -1;
+        for (int[] run : runs) {
+            int block = run[0];
+            while (block <= run[1]) {
+                if (pieceStart < 0) {
+                    pieceStart = block;
+                }
+                int room = pieceStart + maxBlocks - 1;
+                if (block > room) {
+                    fetchSpan(piece, initiator);
+                    piece = new ArrayList<>();
+                    pieceStart = block;
+                    room = block + maxBlocks - 1;
+                }
+                int end = Math.min(run[1], room);
+                piece.add(new int[]{block, end});
+                block = end + 1;
+            }
+        }
+        if (!piece.isEmpty()) {
+            fetchSpan(piece, initiator);
+        }
+    }
+
+    /**
      * Fetches the span of a request's runs in one go, and writes only the runs: the gaps between them are
      * already here, or another thread's to write.
      */
-    private void fetchRequest(List<int[]> runs, Initiator initiator) throws IOException {
+    private void fetchSpan(List<int[]> runs, Initiator initiator) throws IOException {
         int from = runs.get(0)[0] * blockSize;
         int to = (int) Math.min(length, (long) (runs.get(runs.size() - 1)[1] + 1) * blockSize);
         byte[] bytes = new byte[to - from];
@@ -632,7 +675,7 @@ public final class RangeCache {
     public void close() {
         fetcher.close();
         try {
-            randomAccessFile.close();
+            channel.close();
         } catch (IOException e) {
             logger.log(Level.FINE, "Error closing the range cache file", e);
         }

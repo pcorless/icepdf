@@ -32,7 +32,9 @@ import java.net.InetSocketAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -365,5 +367,42 @@ public class RangeLoadingTest {
         assertRendersAsLocal(bytes, UrlLoadOptions.builder().rangeRequests(false).build(), 1);
         assertEquals(1, requests.get());
         assertEquals(bytes.length, bytesServed.get());
+    }
+
+    @Test
+    public void wrongBigLengthIsNotFetched() throws Exception {
+        // The page's content stream says /Length 600000 but holds a few bytes; 700 KB of another object follow.
+        // Fetching by the /Length would pull most of the file for one small stream.
+        String content = "0 0 1 rg 0 0 50 50 re f";
+        StringBuilder pdf = new StringBuilder("%PDF-1.7\n");
+        List<Integer> offsets = new ArrayList<>();
+        String[] objects = {
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>",
+                "<< /Length 600000 >>\nstream\n" + content + "\nendstream",
+                "<< /Length 700000 >>\nstream\n" + "x".repeat(700_000) + "\nendstream"};
+        for (int i = 0; i < objects.length; i++) {
+            offsets.add(pdf.length());
+            pdf.append(i + 1).append(" 0 obj\n").append(objects[i]).append("\nendobj\n");
+        }
+        int xref = pdf.length();
+        pdf.append("xref\n0 ").append(objects.length + 1).append("\n0000000000 65535 f \n");
+        for (int offset : offsets) pdf.append(String.format("%010d 00000 n \n", offset));
+        pdf.append("trailer\n<< /Size ").append(objects.length + 1).append(" /Root 1 0 R >>\nstartxref\n")
+                .append(xref).append("\n%%EOF\n");
+        served = pdf.toString().getBytes(StandardCharsets.ISO_8859_1);
+
+        Document document = remote(chunks(16 * 1024));
+        try {
+            Page page = document.getPageTree().getPage(0);
+            page.init();
+            assertTrue(page.getShapes().getShapes().size() > 0, "the content is still read");
+            long loaded = document.getBytesLoaded();
+            assertTrue(loaded < served.length / 3,
+                    "fetched " + loaded + " of " + served.length + " bytes for one small stream");
+        } finally {
+            document.dispose();
+        }
     }
 }
