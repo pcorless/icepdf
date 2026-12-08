@@ -24,7 +24,8 @@ import org.icepdf.core.pobjects.graphics.PColorSpace;
 
 import java.awt.Color;
 import java.awt.image.BufferedImage;
-import java.awt.image.DataBufferInt;
+import java.awt.image.DataBufferByte;
+import java.awt.image.IndexColorModel;
 import java.util.Arrays;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -160,38 +161,38 @@ final class ReducedFaxDecoder extends AbstractImageDecoder {
         private final int factor;
         private final int shift;
         private final int outWidth;
-        private final int colour;
         private final boolean setBitMarks;
         private final boolean stencil;
         private final BufferedImage image;
-        private final int[] out;
+        // one byte a pixel: how white for a grey image, the alpha for a stencil; a 1-bit full decode is an
+        // eighth of a byte a pixel, so four bytes would cost more than the full decode below a reduction of 6
+        private final byte[] out;
         private final int[] counts;
         private int rowsInBlock;
         private int rowsAdded;
         private int outY;
 
         /**
-         * @param colour      the colour marked pixels are: the fill for a stencil, black for a grey image
+         * @param colour      a stencil's fill colour; a grey image's marked pixels are black
          * @param setBitMarks whether a set bit, as the fax decoder writes it, is a marked pixel
-         * @param stencil     unmarked pixels are transparent, rather than white
+         * @param stencil     marked pixels are the colour over transparency, rather than black over white
          */
         Coverage(int width, int height, int factor, int colour, boolean setBitMarks, boolean stencil) {
             this.width = width;
             this.height = height;
             this.factor = factor;
-            this.colour = colour;
             this.setBitMarks = setBitMarks;
             this.stencil = stencil;
             shift = Integer.numberOfTrailingZeros(factor);
             outWidth = ReducedDecode.reduced(width, factor);
-            image = new BufferedImage(outWidth, ReducedDecode.reduced(height, factor), BufferedImage.TYPE_INT_ARGB);
-            out = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+            image = levels(outWidth, ReducedDecode.reduced(height, factor), stencil ? colour : null);
+            out = ((DataBufferByte) image.getRaster().getDataBuffer()).getData();
             counts = new int[outWidth];
         }
 
         void reset() {
             Arrays.fill(counts, 0);
-            Arrays.fill(out, 0);
+            Arrays.fill(out, (byte) 0);
             rowsInBlock = rowsAdded = outY = 0;
         }
 
@@ -249,27 +250,38 @@ final class ReducedFaxDecoder extends AbstractImageDecoder {
 
         private void emit() {
             int offset = outY++ * outWidth;
-            int r = (colour >> 16) & 0xFF;
-            int g = (colour >> 8) & 0xFF;
-            int b = colour & 0xFF;
             for (int ox = 0; ox < outWidth; ox++) {
                 int n = rowsInBlock * Math.min(factor, width - (ox << shift));
                 int marked = setBitMarks ? counts[ox] : n - counts[ox];
-                int half = n / 2;
-                if (stencil) {
-                    int alpha = (255 * marked + half) / n;
-                    out[offset + ox] = alpha == 0 ? 0 : (alpha << 24) | (colour & 0xFFFFFF);
-                } else {
-                    // marked pixels are the colour, the rest white
-                    int white = 255 * (n - marked);
-                    out[offset + ox] = 0xFF000000
-                            | ((r * marked + white + half) / n) << 16
-                            | ((g * marked + white + half) / n) << 8
-                            | ((b * marked + white + half) / n);
-                }
+                // a stencil's alpha is the share marked; a grey image's level, the share unmarked (white)
+                int share = stencil ? marked : n - marked;
+                out[offset + ox] = (byte) ((255 * share + n / 2) / n);
                 counts[ox] = 0;
             }
             rowsInBlock = 0;
         }
+    }
+
+    /**
+     * An image of one byte a pixel: grey levels, or, for a stencil, {@code fill} at 256 levels of alpha.
+     *
+     * @param fill the stencil's fill colour, or null for a grey image
+     */
+    static BufferedImage levels(int width, int height, Integer fill) {
+        if (fill == null) {
+            return new BufferedImage(width, height, BufferedImage.TYPE_BYTE_INDEXED, ImageUtility.GRAY_256);
+        }
+        byte[] r = new byte[256];
+        byte[] g = new byte[256];
+        byte[] b = new byte[256];
+        byte[] a = new byte[256];
+        Arrays.fill(r, (byte) (fill >> 16));
+        Arrays.fill(g, (byte) (fill >> 8));
+        Arrays.fill(b, (byte) (int) fill);
+        for (int i = 0; i < 256; i++) {
+            a[i] = (byte) i;
+        }
+        return new BufferedImage(width, height, BufferedImage.TYPE_BYTE_INDEXED,
+                new IndexColorModel(8, 256, r, g, b, a));
     }
 }

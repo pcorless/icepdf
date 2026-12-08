@@ -23,6 +23,8 @@ import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferByte;
 import java.awt.image.DataBufferInt;
+import java.awt.image.IndexColorModel;
+import java.awt.image.PixelInterleavedSampleModel;
 import java.lang.ref.SoftReference;
 import java.util.ArrayList;
 import java.util.List;
@@ -203,9 +205,33 @@ public final class ImageDownsampler {
         int[] row1 = new int[w];
         byte[] grayOut = gray ? ((DataBufferByte) dst.getRaster().getDataBuffer()).getData() : null;
         int[] argbOut = gray ? null : ((DataBufferInt) dst.getRaster().getDataBuffer()).getData();
+        // an 8-bit indexed source is read through its palette directly: getRGB looks each pixel up through the
+        // colour model, which made this halving the slowest part of drawing a reduced bilevel image (GH-709)
+        byte[] indices = null;
+        int[] palette = null;
+        if (src.getType() == BufferedImage.TYPE_BYTE_INDEXED
+                && src.getRaster().getDataBuffer() instanceof DataBufferByte
+                && src.getRaster().getSampleModel() instanceof PixelInterleavedSampleModel
+                && src.getRaster().getParent() == null
+                && src.getRaster().getSampleModelTranslateX() == 0 && src.getRaster().getSampleModelTranslateY() == 0) {
+            IndexColorModel icm = (java.awt.image.IndexColorModel) src.getColorModel();
+            palette = new int[256];
+            icm.getRGBs(palette);
+            indices = ((DataBufferByte) src.getRaster().getDataBuffer()).getData();
+        }
+        int stride = indices != null
+                ? ((PixelInterleavedSampleModel) src.getRaster().getSampleModel()).getScanlineStride() : 0;
         for (int y = 0; y < nh; y++) {
-            src.getRGB(0, 2 * y, w, 1, row0, 0, w);
-            src.getRGB(0, Math.min(2 * y + 1, h - 1), w, 1, row1, 0, w);
+            if (indices != null) {
+                int y1 = Math.min(2 * y + 1, h - 1);
+                for (int x = 0; x < w; x++) {
+                    row0[x] = palette[indices[2 * y * stride + x] & 0xFF];
+                    row1[x] = palette[indices[y1 * stride + x] & 0xFF];
+                }
+            } else {
+                src.getRGB(0, 2 * y, w, 1, row0, 0, w);
+                src.getRGB(0, Math.min(2 * y + 1, h - 1), w, 1, row1, 0, w);
+            }
             int out = y * nw;
             for (int x = 0; x < nw; x++) {
                 int x0 = 2 * x, x1 = Math.min(x0 + 1, w - 1);

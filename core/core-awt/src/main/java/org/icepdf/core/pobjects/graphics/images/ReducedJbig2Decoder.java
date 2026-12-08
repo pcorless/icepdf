@@ -22,7 +22,7 @@ import javax.imageio.ImageReader;
 import java.awt.Dimension;
 import java.awt.Color;
 import java.awt.image.BufferedImage;
-import java.awt.image.DataBufferInt;
+import java.awt.image.DataBufferByte;
 import java.awt.image.Raster;
 
 /**
@@ -87,9 +87,10 @@ final class ReducedJbig2Decoder extends JBig2Decoder {
         boolean inverted = params.getDecode()[0] != 0.0f;
         boolean stencil = params.isImageMask();
         Color fill = stencil && graphicsState != null ? graphicsState.getFillColor() : null;
-        int colour = (fill != null ? fill.getRGB() : 0xFF000000) & 0xFFFFFF;
-        BufferedImage out = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
-        int[] pixels = ((DataBufferInt) out.getRaster().getDataBuffer()).getData();
+        // one byte a pixel, as ReducedFaxDecoder: grey levels, or the fill colour at 256 levels of alpha
+        BufferedImage out = ReducedFaxDecoder.levels(width, height,
+                stencil ? (fill != null ? fill.getRGB() : 0xFF000000) : null);
+        byte[] pixels = ((DataBufferByte) out.getRaster().getDataBuffer()).getData();
         int[] row = new int[width];
         for (int y = 0; y < height; y++) {
             raster.getSamples(0, y, width, 1, 0, row);
@@ -97,14 +98,7 @@ final class ReducedJbig2Decoder extends JBig2Decoder {
                 // how white the library's pixel is, 0 to 255
                 int white = (row[x] * 255 + max / 2) / max;
                 int level = inverted ? 255 - white : white;
-                int argb;
-                if (stencil) {
-                    int alpha = 255 - level;
-                    argb = alpha == 0 ? 0 : alpha << 24 | colour;
-                } else {
-                    argb = 0xFF000000 | level << 16 | level << 8 | level;
-                }
-                pixels[y * width + x] = argb;
+                pixels[y * width + x] = (byte) (stencil ? 255 - level : level);
             }
         }
         return out;

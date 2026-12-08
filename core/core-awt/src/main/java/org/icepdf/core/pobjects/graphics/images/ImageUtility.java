@@ -402,7 +402,7 @@ public class ImageUtility {
     // 256-entry gray palette whose index i maps to the exact sRGB grey
     // 0xFFiiiiii, so an 8-bit indexed copy reproduces the ARGB grey precisely
     // (unlike TYPE_BYTE_GRAY, whose CS_GRAY colour space would gamma-shift it).
-    private static final IndexColorModel GRAY_256 = buildGray256();
+    static final IndexColorModel GRAY_256 = buildGray256();
 
     private static IndexColorModel buildGray256() {
         byte[] ramp = new byte[256];
