@@ -39,7 +39,9 @@ import java.awt.geom.AffineTransform;
  * <li>JPEG: a full decode, box filtered; the reader's own subsampling drops pixels, and thin lines
  * with them;</li>
  * <li>CCITT fax: a row at a time into per-block coverage ({@link ReducedFaxDecoder}), for a stencil mask
- * or a 1-bit grey image (GH-709).</li>
+ * or a 1-bit grey image (GH-709);</li>
+ * <li>JBIG2: the library's own subsampled read ({@link ReducedJbig2Decoder}), which still builds the 1-bit page
+ * bitmap but converts it straight to the reduced size, for the same images (GH-709).</li>
  * </ul>
  * Only images without masks are reduced, and only on a raster target: printing and export get the
  * full image.  {@value #ENABLED_PROPERTY} turns it off; {@value #THRESHOLD_PROPERTY} (MB, of the full
@@ -85,10 +87,8 @@ public final class ReducedDecode {
                 || imageStream.getEntries().get(SMASK_IN_DATA_KEY) != null) {
             return false;
         }
-        if (ImageDecoderFactory.containsFilter(imageStream, ImageDecoderFactory.JBIG2_DECODE_FILTERS)) {
-            return false;
-        }
-        if (ImageDecoderFactory.containsFilter(imageStream, ImageDecoderFactory.CCITTFAX_DECODE_FILTERS)) {
+        if (ImageDecoderFactory.containsFilter(imageStream, ImageDecoderFactory.CCITTFAX_DECODE_FILTERS)
+                || ImageDecoderFactory.containsFilter(imageStream, ImageDecoderFactory.JBIG2_DECODE_FILTERS)) {
             // a stencil mask too, as coverage (GH-709); the colour space, which may be a named resource, is
             // checked when it's decoded (decoderFor)
             return true;
@@ -154,6 +154,9 @@ public final class ReducedDecode {
         } else if (ImageDecoderFactory.containsFilter(imageStream, ImageDecoderFactory.CCITTFAX_DECODE_FILTERS)) {
             return ReducedFaxDecoder.isReducible(params)
                     ? new ReducedFaxDecoder(imageStream, graphicsState, reduction) : null;
+        } else if (ImageDecoderFactory.containsFilter(imageStream, ImageDecoderFactory.JBIG2_DECODE_FILTERS)) {
+            return ReducedFaxDecoder.isReducible(params)
+                    ? new ReducedJbig2Decoder(imageStream, graphicsState, reduction) : null;
         } else if (isPlainSamples(imageStream)) {
             return new ReducedRasterDecoder(imageStream, graphicsState, reduction);
         } else {

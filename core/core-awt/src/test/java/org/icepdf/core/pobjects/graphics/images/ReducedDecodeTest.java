@@ -34,6 +34,7 @@ import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -227,7 +228,19 @@ class ReducedDecodeTest {
                 + " /DecodeParms << /K -1 /Columns 1024 /Rows 1024 >>", fax(1024, 1024), "0.13 0.38 0.75 rg "));
     }
 
+    @DisplayName("a JBIG2 stencil mask drawn small paints the same page reduced, in its fill colour")
+    @Test
+    void jbig2StencilSamePage() throws Exception {
+        // the library's Gaussian is softer than the box filter the full decode is drawn through
+        assertSamePage(pdf("/Width 1024 /Height 1024 /ImageMask true /Filter /JBIG2Decode", jbig2(1024, 1024),
+                "0.13 0.38 0.75 rg "), 6, 24);
+    }
+
     private void assertSamePage(byte[] pdf) throws Exception {
+        assertSamePage(pdf, 2, 24);
+    }
+
+    private void assertSamePage(byte[] pdf, double maxMean, int maxWorst) throws Exception {
         System.setProperty(ReducedDecode.THRESHOLD_PROPERTY, "1");
         Document document = document(pdf);
         BufferedImage reduced = paint(document, 0.25f);
@@ -244,8 +257,8 @@ class ReducedDecodeTest {
             }
         }
         double mean = total / (full.getWidth() * full.getHeight());
-        assertTrue(mean < 2, "mean difference " + mean);
-        assertTrue(worst < 24, "worst difference " + worst);
+        assertTrue(mean < maxMean, "mean difference " + mean);
+        assertTrue(worst < maxWorst, "worst difference " + worst);
     }
 
     @DisplayName("JPEG: decoded whole and box filtered, so thin lines survive")
@@ -338,7 +351,7 @@ class ReducedDecodeTest {
         assertFaxBoxFiltered("", " /Decode [1 0]");
     }
 
-    @DisplayName("big CCITT images, stencil masks included, are candidates; JBIG2 isn't, yet")
+    @DisplayName("big CCITT images, stencil masks included, are candidates")
     @Test
     void ccittCandidates() throws Exception {
         byte[] fax = fax(2100, 2000);
@@ -347,9 +360,6 @@ class ReducedDecodeTest {
         Document stencil = document(pdf("/Width 2100 /Height 2000 /ImageMask true /Filter /CCITTFaxDecode"
                 + " /DecodeParms << /K -1 /Columns 2100 /Rows 2000 >>", fax));
         assertTrue(ReducedDecode.isCandidate(image(stencil)), "a stencil mask reduces to coverage");
-        Document jbig2 = document(pdf("/Width 2100 /Height 2000 /ColorSpace /DeviceGray /BitsPerComponent 1"
-                + " /Filter /JBIG2Decode", new byte[16]));
-        assertFalse(ReducedDecode.isCandidate(image(jbig2)));
     }
 
     @DisplayName("a CCITT stencil mask reduces to the fill colour, with the share of each block it paints as alpha")
@@ -420,6 +430,119 @@ class ReducedDecodeTest {
         }
     }
 
+    @DisplayName("JBIG2: the library's filtered read at the reduced size keeps the tone and the thin strokes")
+    @Test
+    void jbig2() throws Exception {
+        assertJbig2Reduced("");
+    }
+
+    @DisplayName("JBIG2 with an inverting decode array")
+    @Test
+    void jbig2InvertingDecode() throws Exception {
+        assertJbig2Reduced(" /Decode [1 0]");
+    }
+
+    @DisplayName("a JBIG2 stencil mask reduces to the fill colour, alpha where the grey image would be dark")
+    @Test
+    void jbig2Stencil() throws Exception {
+        int width = 101;
+        int height = 67;
+        byte[] jbig2 = jbig2(width, height);
+        Document grey = document(pdf("/Width " + width + " /Height " + height
+                + " /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode", jbig2));
+        Document stencil = document(pdf("/Width " + width + " /Height " + height
+                + " /ImageMask true /Filter /JBIG2Decode", jbig2));
+        GraphicsState graphicsState = new GraphicsState((Shapes) null);
+        Color fill = new Color(0x20, 0x60, 0xC0);
+        graphicsState.setFillColor(fill);
+        for (int factor : new int[]{2, 4, 8}) {
+            Page greyPage = grey.getPageTree().getPage(0);
+            greyPage.init();
+            BufferedImage levels = image(grey).getReducedImage(null, greyPage.getResources(), factor);
+            Page stencilPage = stencil.getPageTree().getPage(0);
+            stencilPage.init();
+            BufferedImage mask = image(stencil).getReducedImage(graphicsState, stencilPage.getResources(), factor);
+            assertNotNull(mask, "by " + factor);
+            assertEquals(levels.getWidth(), mask.getWidth());
+            assertEquals(levels.getHeight(), mask.getHeight());
+            for (int y = 0; y < mask.getHeight(); y++) {
+                for (int x = 0; x < mask.getWidth(); x++) {
+                    int argb = mask.getRGB(x, y);
+                    int alpha = argb >>> 24;
+                    assertEquals(255 - (levels.getRGB(x, y) & 0xFF), alpha, "by " + factor + " at " + x + "," + y);
+                    if (alpha != 0) {
+                        assertEquals(fill.getRGB() & 0xFFFFFF, argb & 0xFFFFFF);
+                    }
+                }
+            }
+        }
+    }
+
+    @DisplayName("big JBIG2 images, stencil masks included, are candidates")
+    @Test
+    void jbig2Candidates() throws Exception {
+        Document big = document(pdf("/Width 2100 /Height 2000 /ColorSpace /DeviceGray /BitsPerComponent 1"
+                + " /Filter /JBIG2Decode", new byte[16]));
+        assertTrue(ReducedDecode.isCandidate(image(big)));
+        Document stencil = document(pdf("/Width 2100 /Height 2000 /ImageMask true /Filter /JBIG2Decode",
+                new byte[16]));
+        assertTrue(ReducedDecode.isCandidate(image(stencil)));
+    }
+
+    private void assertJbig2Reduced(String extra) throws Exception {
+        int width = 101;
+        int height = 67;
+        Document document = document(pdf("/Width " + width + " /Height " + height + extra
+                + " /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode", jbig2(width, height)));
+        Page page = document.getPageTree().getPage(0);
+        page.init();
+        ImageStream image = image(document);
+        BufferedImage full = image.getImage(null, page.getResources());
+        assertNotNull(full);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                // the fixture itself: black where the pattern inks, white under /Decode [1 0]
+                assertEquals(ink(x, y) == extra.isEmpty(), full.getRGB(x, y) == 0xFF000000, "full at " + x + "," + y);
+            }
+        }
+        double fullLevel = meanLevel(full);
+        for (int factor : new int[]{2, 4, 8}) {
+            BufferedImage reduced = image.getReducedImage(null, page.getResources(), factor);
+            assertNotNull(reduced, "by " + factor);
+            assertEquals(ReducedDecode.reduced(width, factor), reduced.getWidth());
+            assertEquals(ReducedDecode.reduced(height, factor), reduced.getHeight());
+            // the library filters with a Gaussian, wider than a box: softer, but the same tone, in the same place
+            assertEquals(fullLevel, meanLevel(reduced), 6, "tone by " + factor);
+            double aligned = 0;
+            double shifted = 0;
+            int n = 0;
+            for (int oy = 1; oy < reduced.getHeight() - 1; oy++) {
+                for (int ox = 1; ox < reduced.getWidth() - 1; ox++) {
+                    int box = boxAverage(full, ox * factor, oy * factor, factor) & 0xFF;
+                    int level = reduced.getRGB(ox, oy) & 0xFF;
+                    aligned += Math.abs(box - level);
+                    shifted += Math.abs((boxAverage(full, (ox + 1) * factor, oy * factor, factor) & 0xFF) - level);
+                    n++;
+                    if (box < 200 && extra.isEmpty()) {
+                        assertTrue(level < 250, "a stroke dropped by " + factor + " at " + ox + "," + oy);
+                    }
+                }
+            }
+            assertTrue(aligned / n < 40, "mean difference from a box filter by " + factor + ": " + aligned / n);
+            assertTrue(aligned < shifted, "not shifted by " + factor);
+        }
+    }
+
+    private static double meanLevel(BufferedImage image) {
+        double total = 0;
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                total += image.getRGB(x, y) & 0xFF;
+            }
+        }
+        return total / (image.getWidth() * image.getHeight());
+    }
+
     private void assertFaxBoxFiltered(String decodeParms) throws Exception {
         assertFaxBoxFiltered(decodeParms, "");
     }
@@ -450,13 +573,62 @@ class ReducedDecodeTest {
         }
     }
 
+    /** The black-and-white test pattern: thin lines both ways, a diagonal and solid blocks. */
+    private static boolean ink(int x, int y) {
+        return x % 9 == 0 || y % 7 == 0 || x == y || (x / 13 + y / 11) % 5 == 0;
+    }
+
+    /**
+     * The pattern as a PDF's embedded JBIG2 stream: a page information segment, then an immediate generic region
+     * coded with MMR, which is group 4 fax coding, so {@link #fax} provides it.
+     */
+    private static byte[] jbig2(int width, int height) throws Exception {
+        // MMR's set bit is black, the fax encoder's the other way round
+        byte[] mmr = fax(width, height, true);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        DataOutputStream data = new DataOutputStream(out);
+        // page information (type 48): width, height, x and y resolution, flags, striping
+        segmentHeader(data, 0, 48, 19);
+        data.writeInt(width);
+        data.writeInt(height);
+        data.writeInt(0);
+        data.writeInt(0);
+        data.writeByte(0);
+        data.writeShort(0);
+        // immediate generic region (type 38): region information, then generic region flags (MMR) and the data
+        segmentHeader(data, 1, 38, 17 + 1 + mmr.length);
+        data.writeInt(width);
+        data.writeInt(height);
+        data.writeInt(0);
+        data.writeInt(0);
+        data.writeByte(0);
+        data.writeByte(1);
+        data.write(mmr);
+        // end of page (type 49)
+        segmentHeader(data, 2, 49, 0);
+        data.flush();
+        return out.toByteArray();
+    }
+
+    private static void segmentHeader(DataOutputStream data, int number, int type, int length) throws Exception {
+        data.writeInt(number);
+        data.writeByte(type);
+        // no referred-to segments; a one-byte page association, page 1
+        data.writeByte(0);
+        data.writeByte(1);
+        data.writeInt(length);
+    }
+
     /** Group 4 data for a black-and-white pattern: thin lines both ways, a diagonal and solid blocks. */
     private static byte[] fax(int width, int height) throws Exception {
+        return fax(width, height, false);
+    }
+
+    private static byte[] fax(int width, int height, boolean inverted) throws Exception {
         BufferedImage pattern = new BufferedImage(width, height, BufferedImage.TYPE_BYTE_BINARY);
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
-                boolean ink = x % 9 == 0 || y % 7 == 0 || x == y || (x / 13 + y / 11) % 5 == 0;
-                pattern.setRGB(x, y, ink ? 0xFF000000 : 0xFFFFFFFF);
+                pattern.setRGB(x, y, ink(x, y) != inverted ? 0xFF000000 : 0xFFFFFFFF);
             }
         }
         DictionaryEntries entries = new DictionaryEntries();

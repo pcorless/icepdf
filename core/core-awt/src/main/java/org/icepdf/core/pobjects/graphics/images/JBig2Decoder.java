@@ -22,6 +22,8 @@ import org.icepdf.core.pobjects.graphics.DeviceGray;
 import org.icepdf.core.pobjects.graphics.GraphicsState;
 
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReadParam;
+import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
@@ -104,15 +106,28 @@ public class JBig2Decoder extends AbstractImageDecoder {
             }
         }
 
-        // apply decode (tmpImage is null when the optional JBIG2 library is
-        // absent or decoding failed, in which case there is nothing to decode)
-        if (tmpImage != null && imageStream.getColourSpace() instanceof DeviceGray) {
-            tmpImage = ImageUtility.applyGrayDecode(tmpImage, imageParams);
+        return finish(tmpImage, imageParams);
+    }
+
+    /**
+     * The read parameters to decode with; null, the default, reads the page at full size.
+     *
+     * @param reader the library's reader, which makes its own kind of parameters
+     */
+    protected ImageReadParam readParam(ImageReader reader) {
+        return null;
+    }
+
+    /**
+     * Turns what the library read into the decoded image: for a grey image, applies the /Decode array to its
+     * 1-bit samples.  {@code image} is null when the optional library is absent or decoding failed.
+     */
+    protected BufferedImage finish(BufferedImage image, ImageParams imageParams) {
+        if (image != null && imageStream.getColourSpace() instanceof DeviceGray) {
+            image = ImageUtility.applyGrayDecode(image, imageParams);
         }
-
-        // apply the fill colour and alpha if masking is enabled.
-        return tmpImage;
-
+        // a stencil mask's fill colour and alpha are applied by the ImageStream
+        return image;
     }
 
     protected BufferedImage decodeJbig2(DictionaryEntries decodeParams, Stream globalsStream, ImageInputStream imageInputStream,
@@ -163,8 +178,15 @@ public class JBig2Decoder extends AbstractImageDecoder {
         partypes[0] = int.class;
         arglist = new Object[1];
         arglist[0] = 0;
-        Method read = jbig2ImageReaderClass.getMethod("read", partypes);
-        BufferedImage tmpImage = (BufferedImage) read.invoke(jbig2Reader, arglist);
+        ImageReadParam param = readParam((ImageReader) jbig2Reader);
+        BufferedImage tmpImage;
+        if (param == null) {
+            Method read = jbig2ImageReaderClass.getMethod("read", partypes);
+            tmpImage = (BufferedImage) read.invoke(jbig2Reader, arglist);
+        } else {
+            Method read = jbig2ImageReaderClass.getMethod("read", int.class, ImageReadParam.class);
+            tmpImage = (BufferedImage) read.invoke(jbig2Reader, 0, param);
+        }
         // call dispose on the reader
         Method dispose = jbig2ImageReaderClass.getMethod("dispose");
         dispose.invoke(jbig2Reader);
