@@ -242,8 +242,9 @@ public class ContentStreamRedactorCallback extends ContentStreamCallback {
     /**
      * Notes an image whose filter will change on the way out.
      * <p>
-     * Asked before the burn rather than after, because the encoders rewrite the dictionary as they
-     * go - by the time an image has been written it no longer says what it arrived as.
+     * Asked after the burn, because the encoder is chosen from the burned samples (a page the burn
+     * leaves black and white goes to Flate, GH-712), and before the write, because the encoders
+     * rewrite the dictionary - once written, an image no longer says what it arrived as.
      */
     private void recordReEncoding(ImageStream imageStream) {
         if (ImageEncoderFactory.changesFilter(imageStream)) {
@@ -381,9 +382,9 @@ public class ContentStreamRedactorCallback extends ContentStreamCallback {
         }
         logger.finer(() -> "Redacting Image: " + imageStream.getPObjectReference() + " " +
                 imageStream.getWidth() + "x" + imageStream.getHeight());
-        recordReEncoding(imageStream);
         warnIfColourKeyMaskHidesRedaction(imageStream);
         ImageBurner.burn(imageReference, covering, options.getRedactionColor());
+        recordReEncoding(imageStream);
         report.recordImageBurned(RedactionTarget.IMAGES);
     }
 }
