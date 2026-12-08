@@ -28,12 +28,17 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.net.Authenticator;
 import java.net.InetSocketAddress;
+import java.net.PasswordAuthentication;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -56,6 +61,7 @@ public class RangeLoadingTest {
     private volatile String requiredAuthorization;
     private final AtomicLong bytesServed = new AtomicLong();
     private final AtomicInteger requests = new AtomicInteger();
+    private final AtomicInteger rangeRequests = new AtomicInteger();
     private final AtomicInteger live = new AtomicInteger();
     private final AtomicInteger peak = new AtomicInteger();
     // range requests still to answer 503, "busy"
@@ -88,11 +94,15 @@ public class RangeLoadingTest {
         byte[] data = served;
         if (requiredAuthorization != null
                 && !requiredAuthorization.equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
+            exchange.getResponseHeaders().add("WWW-Authenticate", "Basic realm=\"662\"");
             exchange.sendResponseHeaders(401, -1);
             exchange.close();
             return;
         }
         String range = exchange.getRequestHeaders().getFirst("Range");
+        if (range != null) {
+            rangeRequests.incrementAndGet();
+        }
         if (range != null && !range.startsWith("bytes=0-") && busyLeft.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
             exchange.getResponseHeaders().add("Retry-After", "0");
             exchange.sendResponseHeaders(503, -1);
@@ -358,6 +368,66 @@ public class RangeLoadingTest {
             assertThrows(IOException.class, () -> denied.setUrl(url(), chunks(2 * 1024)));
         } finally {
             denied.dispose();
+        }
+    }
+
+    @Test
+    public void theOldSetUrlDownloadsTheWholeDocumentFirst() throws Exception {
+        byte[] bytes = resource("/updater/R&D-05-Carbon.pdf");
+        served = bytes;
+        Document local = local(bytes);
+        Document remote = new Document();
+        try {
+            remote.setUrl(url());
+            assertTrue(remote.isFullyLoaded(), "loaded whole, as in 8.0");
+            assertEquals(1, requests.get());
+            assertEquals(0, rangeRequests.get(), "no ranges asked for");
+            assertEquals(bytes.length, bytesServed.get());
+            assertSameImage(render(local, 0), render(remote, 0), "page 0");
+        } finally {
+            local.dispose();
+            remote.dispose();
+        }
+    }
+
+    @Test
+    public void theOldSetUrlAnswersAChallengeWithTheDefaultAuthenticator() throws Exception {
+        // a URLConnection used the JVM's default Authenticator; the HttpClient that replaced it has to as well
+        byte[] bytes = resource("/updater/R&D-05-Carbon.pdf");
+        served = bytes;
+        requiredAuthorization = "Basic " + Base64.getEncoder().encodeToString(
+                "user:662".getBytes(StandardCharsets.ISO_8859_1));
+        Authenticator previous = Authenticator.getDefault();
+        Authenticator.setDefault(new Authenticator() {
+            @Override
+            protected PasswordAuthentication getPasswordAuthentication() {
+                return new PasswordAuthentication("user", "662".toCharArray());
+            }
+        });
+        Document remote = new Document();
+        try {
+            remote.setUrl(url());
+            assertTrue(remote.getNumberOfPages() > 0);
+            assertTrue(requests.get() > 1, "challenged, then answered");
+        } finally {
+            Authenticator.setDefault(previous);
+            remote.dispose();
+        }
+    }
+
+    @Test
+    public void theOldSetUrlStillReadsAFileUrl() throws Exception {
+        byte[] bytes = resource("/updater/R&D-05-Carbon.pdf");
+        Path file = Files.createTempFile("gh662", ".pdf");
+        Document remote = new Document();
+        try {
+            Files.write(file, bytes);
+            remote.setUrl(file.toUri().toURL());
+            assertTrue(remote.getNumberOfPages() > 0);
+            assertEquals(0, requests.get());
+        } finally {
+            remote.dispose();
+            Files.deleteIfExists(file);
         }
     }
 

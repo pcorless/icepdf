@@ -45,6 +45,8 @@ import org.icepdf.core.util.updater.modifiers.PageRemovalModifier;
 import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.*;
+import java.net.Authenticator;
+import java.net.CookieHandler;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
@@ -291,7 +293,13 @@ public class Document {
     }
 
     /**
-     * Load a PDF file from the given URL and initiates the document's Catalog.
+     * Load a PDF file from the given URL and initiates the document's Catalog.  The whole document is
+     * downloaded before this returns.  An {@code http} or {@code https} document is fetched as
+     * {@link #setUrl(URL, UrlLoadOptions)} fetches it with range requests off: redirects to another origin drop
+     * nothing the caller didn't send, a body is bounded, and requests time out.  The JVM's default
+     * {@link Authenticator} and {@link CookieHandler}, which a {@link URLConnection} uses, are used here too.  To
+     * open a large remote document a page at a time, use {@link #setUrl(URL, UrlLoadOptions)}.
+     * <p>
      * If the system property org.icepdf.core.streamcache.enabled=true, the file
      * will be cached to a temp file; otherwise, the complete document stream will
      * be stored in memory.
@@ -303,22 +311,40 @@ public class Document {
      */
     public void setUrl(URL url)
             throws PDFSecurityException, IOException {
-        InputStream in = null;
-        try {
-            // make a connection
-            URLConnection urlConnection = url.openConnection();
-
-            // Create a stream on the URL connection
-            in = urlConnection.getInputStream();
-
-            String pathOrURL = url.toString();
-
-            setInputStream(in, pathOrURL);
-        } finally {
-            if (in != null) {
-                in.close();
-            }
+        if (!isHttp(url)) {
+            setUrlByConnection(url);
+            return;
         }
+        HttpClient.Builder builder = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER);
+        UrlLoadOptions.Builder options = UrlLoadOptions.builder().rangeRequests(false);
+        Authenticator authenticator = Authenticator.getDefault();
+        if (authenticator != null) {
+            builder.authenticator(authenticator);
+        }
+        CookieHandler cookieHandler = CookieHandler.getDefault();
+        if (cookieHandler != null) {
+            builder.cookieHandler(cookieHandler);
+        }
+        UrlLoadOptions defaults = options.build();
+        if (defaults.getConnectTimeout() != null) {
+            builder.connectTimeout(defaults.getConnectTimeout());
+        }
+        setUrl(url, options.httpClient(builder.build()).build());
+    }
+
+    /**
+     * A URL that isn't {@code http} or {@code https} ({@code file:}, {@code jar:} and so on), read through its
+     * {@link URLConnection}.
+     */
+    private void setUrlByConnection(URL url) throws PDFSecurityException, IOException {
+        try (InputStream in = url.openConnection().getInputStream()) {
+            setInputStream(in, url.toString());
+        }
+    }
+
+    private static boolean isHttp(URL url) {
+        String scheme = url.getProtocol().toLowerCase(Locale.ROOT);
+        return scheme.equals("http") || scheme.equals("https");
     }
 
     /**
@@ -326,7 +352,7 @@ public class Document {
      * {@code http} or {@code https} document is fetched as it's read rather than downloaded first: opening it
      * fetches the start and end of the file, and each page then fetches the objects it draws.  Saving and
      * signature validation fetch whatever is left.  A server that can't serve byte ranges sends the whole
-     * document, which is then opened as {@link #setUrl(URL)} would.
+     * document, which is then opened whole.  Any other scheme is read through its {@link URLConnection}.
      *
      * @param url     location of the document
      * @param options how to fetch it
@@ -337,9 +363,8 @@ public class Document {
      */
     public void setUrl(URL url, UrlLoadOptions options)
             throws PDFSecurityException, IOException {
-        String scheme = url.getProtocol().toLowerCase(Locale.ROOT);
-        if (!scheme.equals("http") && !scheme.equals("https")) {
-            setUrl(url);
+        if (!isHttp(url)) {
+            setUrlByConnection(url);
             return;
         }
         HttpClient client = options.getHttpClient();
