@@ -25,10 +25,12 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
-import java.util.List;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -115,6 +117,30 @@ public class RangeRequestLimitsTest {
         // the server holds the connection open, so a client that kept reading after refusing would wait forever
         assertTimeoutPreemptively(Duration.ofSeconds(20), () -> assertThrows(IOException.class,
                 () -> HttpRangeFetcher.open(client(), uri, Map.of(), null, 1024)));
+    }
+
+    @DisplayName("an answer whose body stops arriving fails after the request timeout, not never")
+    @Test
+    public void stalledBody() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        URI uri = serve("127.0.0.1", exchange -> {
+            exchange.getResponseHeaders().add("Content-Range", "bytes 0-1023/2048");
+            exchange.sendResponseHeaders(206, 1024);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(new byte[100]);
+                out.flush();
+                release.await(30, TimeUnit.SECONDS);
+            } catch (IOException | InterruptedException e) {
+                // the client hung up, or the test is over
+            }
+        });
+        try {
+            // the client's request timeout stops at the headers: without a watch on the body, this never returns
+            assertTimeoutPreemptively(Duration.ofSeconds(20), () -> assertThrows(RangeFetchException.class,
+                    () -> HttpRangeFetcher.open(client(), uri, Map.of(), Duration.ofMillis(500), 1024)));
+        } finally {
+            release.countDown();
+        }
     }
 
     // ---- Content-Range -------------------------------------------------------------------------------------

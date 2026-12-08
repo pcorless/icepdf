@@ -20,7 +20,9 @@ import org.icepdf.core.util.Library;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
@@ -427,6 +429,12 @@ public class PageTree extends Dictionary {
         }
         List<PageTree> level = new ArrayList<>();
         level.add(this);
+        // a broken or hostile tree can point back at an ancestor, or list a node twice: each node is walked once,
+        // known by its reference, as a weakly cached node can come back a new instance
+        Set<Reference> visited = new HashSet<>();
+        if (getPObjectReference() != null) {
+            visited.add(getPObjectReference());
+        }
         while (!level.isEmpty()) {
             List<Reference> references = new ArrayList<>();
             for (PageTree tree : level) {
@@ -441,11 +449,12 @@ public class PageTree extends Dictionary {
             for (PageTree tree : level) {
                 Kids treeKids = tree.kids;
                 for (int i = 0; i < treeKids.references.size(); i++) {
-                    if (!(treeKids.references.get(i) instanceof Reference)) {
+                    if (!(treeKids.references.get(i) instanceof Reference)
+                            || !visited.add((Reference) treeKids.references.get(i))) {
                         continue;
                     }
                     Object kid = tree.getPageOrPagesPotentiallyNotInitedFromReferenceAt(treeKids, i);
-                    if (kid instanceof PageTree && kid != tree) {
+                    if (kid instanceof PageTree) {
                         PageTree child = (PageTree) kid;
                         child.init();
                         next.add(child);

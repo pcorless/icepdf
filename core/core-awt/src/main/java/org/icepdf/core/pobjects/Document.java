@@ -20,6 +20,7 @@ import org.icepdf.core.application.ProductInfo;
 import org.icepdf.core.exceptions.PDFSecurityException;
 import org.icepdf.core.io.source.HttpRangeFetcher;
 import org.icepdf.core.io.source.RangeCache;
+import org.icepdf.core.io.source.RangeFetchException;
 import org.icepdf.core.io.source.RangeFetcher;
 import org.icepdf.core.io.source.ThrottledLink;
 import org.icepdf.core.pobjects.acroform.FieldDictionary;
@@ -45,8 +46,6 @@ import org.icepdf.core.util.updater.modifiers.PageRemovalModifier;
 import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.*;
-import java.net.Authenticator;
-import java.net.CookieHandler;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
@@ -294,11 +293,17 @@ public class Document {
 
     /**
      * Load a PDF file from the given URL and initiates the document's Catalog.  The whole document is
-     * downloaded before this returns.  An {@code http} or {@code https} document is fetched as
-     * {@link #setUrl(URL, UrlLoadOptions)} fetches it with range requests off: redirects to another origin drop
-     * nothing the caller didn't send, a body is bounded, and requests time out.  The JVM's default
-     * {@link Authenticator} and {@link CookieHandler}, which a {@link URLConnection} uses, are used here too.  To
-     * open a large remote document a page at a time, use {@link #setUrl(URL, UrlLoadOptions)}.
+     * downloaded before this returns, through the URL's {@link URLConnection}, as in 8.0: whatever the JVM has
+     * set for every connection applies, such as the default {@link java.net.Authenticator}, cookie handler,
+     * proxy selector, {@code HttpsURLConnection} socket factory and hostname verifier, and registered URL
+     * stream handlers.
+     * <p>
+     * The connection's own defaults apply too, and they're not hardened: there's no connect or read timeout
+     * unless the JVM sets one ({@code sun.net.client.defaultConnectTimeout}, {@code
+     * sun.net.client.defaultReadTimeout}), redirects are followed as {@code HttpURLConnection} follows them,
+     * and the body is read to its end however big it is.  For a URL that comes from a user or another
+     * document, or to open a large remote document a page at a time, use {@link #setUrl(URL, UrlLoadOptions)},
+     * which bounds the body, times out, and drops the caller's headers on a redirect to another origin.
      * <p>
      * If the system property org.icepdf.core.streamcache.enabled=true, the file
      * will be cached to a temp file; otherwise, the complete document stream will
@@ -311,30 +316,12 @@ public class Document {
      */
     public void setUrl(URL url)
             throws PDFSecurityException, IOException {
-        if (!isHttp(url)) {
-            setUrlByConnection(url);
-            return;
-        }
-        HttpClient.Builder builder = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER);
-        UrlLoadOptions.Builder options = UrlLoadOptions.builder().rangeRequests(false);
-        Authenticator authenticator = Authenticator.getDefault();
-        if (authenticator != null) {
-            builder.authenticator(authenticator);
-        }
-        CookieHandler cookieHandler = CookieHandler.getDefault();
-        if (cookieHandler != null) {
-            builder.cookieHandler(cookieHandler);
-        }
-        UrlLoadOptions defaults = options.build();
-        if (defaults.getConnectTimeout() != null) {
-            builder.connectTimeout(defaults.getConnectTimeout());
-        }
-        setUrl(url, options.httpClient(builder.build()).build());
+        setUrlByConnection(url);
     }
 
     /**
-     * A URL that isn't {@code http} or {@code https} ({@code file:}, {@code jar:} and so on), read through its
-     * {@link URLConnection}.
+     * Reads a URL whole through its {@link URLConnection}: any URL for {@link #setUrl(URL)}, and one that isn't
+     * {@code http} or {@code https} ({@code file:}, {@code jar:} and so on) for {@link #setUrl(URL, UrlLoadOptions)}.
      */
     private void setUrlByConnection(URL url) throws PDFSecurityException, IOException {
         try (InputStream in = url.openConnection().getInputStream()) {
@@ -473,6 +460,11 @@ public class Document {
             setInputStream(documentByteBuffer);
         } catch (Exception e) {
             logLoadFailure("Failed to open the document from " + pathOrURL, e);
+            // a caller whose setUrl threw won't dispose the document: let go of the temp file and its channel
+            if (rangeCache == cache) {
+                rangeCache = null;
+                cache.close();
+            }
             throw e;
         }
     }
@@ -611,6 +603,12 @@ public class Document {
                     crossReferenceRoot.initialize(input);
                     library.setCrossReferenceRoot(crossReferenceRoot);
                 } catch (Exception e) {
+                    // bytes that didn't arrive aren't a damaged file: rebuilding would fetch the whole document,
+                    // so the open fails instead (GH-662)
+                    RangeFetchException fetchFailure = rangeFetchFailure(e);
+                    if (fetchFailure != null) {
+                        throw fetchFailure;
+                    }
                     crossReferenceRoot.setInitializationFailed(true);
                     logger.log(Level.WARNING, "Cross reference loading failed, reindexing file.", e);
                 }
@@ -656,6 +654,19 @@ public class Document {
             logger.log(Level.SEVERE, "Error loading PDF Document.", e);
             throw new IllegalStateException(e.getMessage(), e);
         }
+    }
+
+    /** The {@link RangeFetchException} behind {@code e}, if a range fetch is what failed. */
+    private static RangeFetchException rangeFetchFailure(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof RangeFetchException) {
+                return (RangeFetchException) t;
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+        }
+        return null;
     }
 
     /**

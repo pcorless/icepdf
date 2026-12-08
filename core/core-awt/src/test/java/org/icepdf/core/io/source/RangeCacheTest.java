@@ -19,11 +19,17 @@ import org.icepdf.core.pobjects.FetchStats;
 import org.icepdf.core.pobjects.NetworkThrottle;
 import org.junit.jupiter.api.Test;
 
+import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.ExecutorService;
@@ -33,6 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * GH-662: the range cache fetches each block once, whatever asks for it and on whichever thread, in requests sized
@@ -49,6 +56,7 @@ public class RangeCacheTest {
         final int[] timesFetched;
         final int chunk;
         volatile int failuresLeft;
+        volatile Error error;
         volatile long delayMillis;
 
         ArrayFetcher(byte[] data, int chunk) {
@@ -76,6 +84,11 @@ public class RangeCacheTest {
         }
 
         private void fetchNow(long from, byte[] target, int offset, int length) throws IOException {
+            Error planned = error;
+            if (planned != null) {
+                error = null;
+                throw planned;
+            }
             if (failuresLeft > 0) {
                 failuresLeft--;
                 throw new IOException("planned failure");
@@ -390,6 +403,53 @@ public class RangeCacheTest {
             cache.ensure(0, 2048);
             assertEquals(0, fetcher.requests.get());
             assertSame(data, cache.getBuffer(), 0, 2048);
+        } finally {
+            cache.close();
+        }
+    }
+
+    @Test
+    public void aMarkerAtTheEndOfABlockBringsTheByteAfterIt() throws IOException {
+        // "stream" CR ending a block: the LF after it is the next block's first byte, and has to be readable
+        byte[] data = randomBytes(5000);
+        byte[] marker = "stream\r".getBytes(StandardCharsets.ISO_8859_1);
+        System.arraycopy(marker, 0, data, 1024 - marker.length, marker.length);
+        data[1024] = '\n';
+        RangeCache cache = new RangeCache(new ArrayFetcher(data, 1024), 4096, 1024, 256, 4);
+        try {
+            assertEquals(1024, cache.ensureUntil(0, marker));
+            assertEquals('\n', cache.getBuffer().get(1024));
+        } finally {
+            cache.close();
+        }
+    }
+
+    @Test
+    public void aFetchThatFailsWithAnErrorLetsGoOfItsBlocks() throws Exception {
+        byte[] data = randomBytes(5000);
+        ArrayFetcher fetcher = new ArrayFetcher(data, 1024);
+        fetcher.error = new OutOfMemoryError("planned");
+        RangeCache cache = new RangeCache(fetcher, 1024);
+        try {
+            assertThrows(OutOfMemoryError.class, () -> cache.ensure(0, 10));
+            // the blocks were left in flight on a future no one would complete: the next read waited forever
+            assertTimeoutPreemptively(Duration.ofSeconds(10), () -> cache.ensure(0, 10));
+            assertSame(data, cache.getBuffer(), 0, 10);
+        } finally {
+            cache.close();
+        }
+    }
+
+    @Test
+    public void theCacheFileIsTheOwnersAlone() throws Exception {
+        RangeCache cache = new RangeCache(new ArrayFetcher(randomBytes(5000), 1024), 1024);
+        try {
+            Field field = RangeCache.class.getDeclaredField("file");
+            field.setAccessible(true);
+            Path path = ((File) field.get(cache)).toPath();
+            assumeTrue(path.getFileSystem().supportedFileAttributeViews().contains("posix"));
+            assertEquals(EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+                    Files.getPosixFilePermissions(path));
         } finally {
             cache.close();
         }

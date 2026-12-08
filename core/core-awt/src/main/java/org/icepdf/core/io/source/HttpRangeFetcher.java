@@ -21,12 +21,21 @@ import java.net.http.HttpClient;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.time.Duration;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -235,17 +244,90 @@ public final class HttpRangeFetcher implements RangeFetcher {
     /**
      * Sends a request and waits for the answer without heeding interrupts: a renderer that cancels its page
      * interrupts its thread, and the bytes it was waiting for are worth keeping (they're read like a slow disk
-     * read). The thread stays interrupted for its caller to see. The request timeout bounds the wait, and the
-     * body handler how much of the answer is read.
+     * read). The thread stays interrupted for its caller to see. The body handler bounds how much of the answer
+     * is read.
+     * <p>
+     * On JDK 11 the client's request timeout stops counting once the headers are in, so it can't see a body
+     * that stalls: a server that sends its headers and then nothing would hold this thread, and a fetch permit,
+     * for good. Here the body has to keep arriving: the request fails once a whole request timeout passes with
+     * no bytes. JDK 26's client times the body as well, so there a transfer must also finish within the
+     * request timeout.
      */
     private static HttpResponse<byte[]> send(HttpClient client, HttpRequest request,
                                              HttpResponse.BodyHandler<byte[]> body) throws IOException {
+        AtomicLong received = new AtomicLong();
+        HttpResponse.BodyHandler<byte[]> counted = info -> new CountingSubscriber<>(body.apply(info), received);
+        // byte arrays keep clear of JDK 11's response InputStream, whose internal assertion fails under -ea
+        CompletableFuture<HttpResponse<byte[]>> response = client.sendAsync(request, counted);
+        Duration idle = request.timeout().orElse(null);
+        boolean interrupted = false;
         try {
-            // byte arrays keep clear of JDK 11's response InputStream, whose internal assertion fails under -ea
-            return client.sendAsync(request, body).join();
-        } catch (CompletionException | CancellationException e) {
+            if (idle == null) {
+                return response.join();
+            }
+            long seen = -1;
+            while (true) {
+                try {
+                    return response.get(idle.toMillis(), TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                } catch (TimeoutException e) {
+                    long now = received.get();
+                    if (now == seen) {
+                        // stops the exchange where the client supports it (JDK 16 and later)
+                        response.cancel(true);
+                        throw new RangeFetchException("No data from " + request.uri() + " for " + idle
+                                + " after " + now + " bytes", e);
+                    }
+                    seen = now;
+                }
+            }
+        } catch (ExecutionException | CompletionException | CancellationException e) {
             Throwable cause = e.getCause() != null ? e.getCause() : e;
             throw new RangeFetchException("Could not fetch " + request.uri() + ": " + cause, cause);
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /** Counts the bytes of a body as they arrive, for {@link #send} to tell a slow transfer from a stalled one. */
+    private static final class CountingSubscriber<T> implements HttpResponse.BodySubscriber<T> {
+        private final HttpResponse.BodySubscriber<T> delegate;
+        private final AtomicLong received;
+
+        CountingSubscriber(HttpResponse.BodySubscriber<T> delegate, AtomicLong received) {
+            this.delegate = delegate;
+            this.received = received;
+        }
+
+        @Override
+        public CompletionStage<T> getBody() {
+            return delegate.getBody();
+        }
+
+        @Override
+        public void onSubscribe(Flow.Subscription subscription) {
+            delegate.onSubscribe(subscription);
+        }
+
+        @Override
+        public void onNext(List<ByteBuffer> items) {
+            for (ByteBuffer item : items) {
+                received.addAndGet(item.remaining());
+            }
+            delegate.onNext(items);
+        }
+
+        @Override
+        public void onError(Throwable throwable) {
+            delegate.onError(throwable);
+        }
+
+        @Override
+        public void onComplete() {
+            delegate.onComplete();
         }
     }
 

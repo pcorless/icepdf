@@ -15,24 +15,29 @@
  */
 package org.icepdf.core.io.source;
 
+import org.icepdf.core.pobjects.FetchStats;
+import org.icepdf.core.pobjects.FetchStats.Initiator;
+
 import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.MappedByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import org.icepdf.core.pobjects.FetchStats;
-import org.icepdf.core.pobjects.FetchStats.Initiator;
-
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
@@ -176,8 +181,14 @@ public final class RangeCache {
         FileChannel opened = null;
         try {
             Files.delete(path);
-            opened = FileChannel.open(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.SPARSE,
+            // created again, so give it back the owner-only access createTempFile gave it: the bytes may be a
+            // private document's, fetched with the caller's credentials, in a temp directory others can read
+            Set<OpenOption> options = Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.SPARSE,
                     StandardOpenOption.READ, StandardOpenOption.WRITE);
+            opened = path.getFileSystem().supportedFileAttributeViews().contains("posix")
+                    ? FileChannel.open(path, options, PosixFilePermissions.asFileAttribute(
+                            EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)))
+                    : FileChannel.open(path, options);
             // mapping past the end extends the file to the length
             mapped = opened.map(FileChannel.MapMode.READ_WRITE, 0, length);
             channel = opened;
@@ -331,7 +342,13 @@ public final class RangeCache {
                 }
             }
             if (found >= 0) {
-                return found + foundLength;
+                int past = found + foundLength;
+                // and the byte after it: "stream" CR is followed by LF, which, left unfetched at the end of a
+                // block, reads as 0, so the stream would start a byte early and its data be off by one
+                if (past < length) {
+                    ensureExactly(past, past + 1, Initiator.OBJECT);
+                }
+                return past;
             }
             if (end >= length) {
                 return length;
@@ -485,10 +502,16 @@ public final class RangeCache {
             List<int[]> request = batches.get(i);
             try {
                 fetchRequest(request, initiator);
-                for (int[] run : request) {
-                    finish(run, null);
+            } catch (Error e) {
+                // an OutOfMemoryError, say: release this batch's blocks and the ones not yet tried, or every
+                // later reader of them would wait forever on a future no one completes
+                for (int j = i; j < batches.size(); j++) {
+                    for (int[] run : batches.get(j)) {
+                        finish(run, new RangeFetchException("Fetch abandoned: " + e, e));
+                    }
+                    mine.get(j).completeExceptionally(e);
                 }
-                mine.get(i).complete(null);
+                throw e;
             } catch (IOException | RuntimeException e) {
                 for (int[] run : request) {
                     finish(run, e);
@@ -499,7 +522,12 @@ public final class RangeCache {
                             : new RangeFetchException("Could not fetch bytes "
                             + request.get(0)[0] * (long) blockSize + " on: " + e, e);
                 }
+                continue;
             }
+            for (int[] run : request) {
+                finish(run, null);
+            }
+            mine.get(i).complete(null);
         }
         if (failure != null) {
             throw failure;

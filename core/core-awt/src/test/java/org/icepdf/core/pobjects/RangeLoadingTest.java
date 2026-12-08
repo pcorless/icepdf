@@ -66,6 +66,9 @@ public class RangeLoadingTest {
     private final AtomicInteger peak = new AtomicInteger();
     // range requests still to answer 503, "busy"
     private final AtomicInteger busyLeft = new AtomicInteger();
+    // range requests reaching this offset still to fail with a 500, not retried
+    private volatile long failAt = -1;
+    private final AtomicInteger failuresLeft = new AtomicInteger();
 
     @BeforeEach
     void start() throws IOException {
@@ -109,6 +112,12 @@ public class RangeLoadingTest {
             exchange.close();
             return;
         }
+        if (range != null && failAt >= 0 && range.startsWith("bytes=") && covers(range, failAt)
+                && failuresLeft.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+            exchange.sendResponseHeaders(500, -1);
+            exchange.close();
+            return;
+        }
         try (OutputStream out = exchange.getResponseBody()) {
             if (mode == Mode.GZIP) {
                 ByteArrayOutputStream zipped = new ByteArrayOutputStream();
@@ -134,6 +143,11 @@ public class RangeLoadingTest {
                 bytesServed.addAndGet(data.length);
             }
         }
+    }
+
+    private static boolean covers(String range, long offset) {
+        String[] bounds = range.substring(6).split("-");
+        return Long.parseLong(bounds[0]) <= offset && offset <= Long.parseLong(bounds[1]);
     }
 
     private URL url() throws IOException {
@@ -372,6 +386,57 @@ public class RangeLoadingTest {
     }
 
     @Test
+    public void aCrossReferenceThatDidNotArriveFailsTheOpenAndFetchesNothingMore() throws Exception {
+        // padding before startxref puts the cross-reference it points at out of the reach of the tail fetched at open
+        byte[] original = resource("/updater/R&D-05-Carbon.pdf");
+        String text = new String(original, StandardCharsets.ISO_8859_1);
+        int startxref = text.lastIndexOf("startxref");
+        long xref = Long.parseLong(text.substring(startxref + 9).trim().split("\\s+")[0]);
+        byte[] bytes = (text.substring(0, startxref) + "%" + "x".repeat(100_000) + "\nstartxref\n" + xref
+                + "\n%%EOF\n").getBytes(StandardCharsets.ISO_8859_1);
+        served = bytes;
+        failAt = xref;
+        failuresLeft.set(1);
+        // the bytes not arriving isn't a damaged file: no rebuild, which would fetch the whole document
+        assertThrows(IOException.class, () -> remote(chunks(4 * 1024)));
+        assertTrue(bytesServed.get() < bytes.length / 2, bytesServed.get() + " of " + bytes.length);
+        // the failure was the network's: the next open succeeds
+        assertRendersAsLocal(bytes, chunks(4 * 1024), 1);
+    }
+
+    @Test
+    public void prefetchingAPageTreeWithACycleEnds() throws Exception {
+        // the second Pages node lists the root as its kid; padding keeps the document from arriving whole at open
+        List<String> objects = new ArrayList<>();
+        objects.add("<< /Type /Catalog /Pages 2 0 R >>");
+        objects.add("<< /Type /Pages /Kids [3 0 R 5 0 R 5 0 R] /Count 1 >>");
+        objects.add("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R >>");
+        objects.add("<< /Length 0 >>\nstream\n\nendstream");
+        objects.add("<< /Type /Pages /Parent 2 0 R /Kids [2 0 R] /Count 0 >>");
+        StringBuilder pdf = new StringBuilder("%PDF-1.7\n%").append("x".repeat(200_000)).append('\n');
+        List<Integer> offsets = new ArrayList<>();
+        for (int i = 0; i < objects.size(); i++) {
+            offsets.add(pdf.length());
+            pdf.append(i + 1).append(" 0 obj\n").append(objects.get(i)).append("\nendobj\n");
+        }
+        int xref = pdf.length();
+        pdf.append("xref\n0 ").append(objects.size() + 1).append("\n0000000000 65535 f \n");
+        for (int offset : offsets) {
+            pdf.append(String.format("%010d 00000 n \n", offset));
+        }
+        pdf.append("trailer\n<< /Size ").append(objects.size() + 1).append(" /Root 1 0 R >>\nstartxref\n")
+                .append(xref).append("\n%%EOF\n");
+        served = pdf.toString().getBytes(StandardCharsets.ISO_8859_1);
+        Document remote = remote(chunks(4 * 1024));
+        try {
+            assertFalse(remote.isFullyLoaded());
+            assertTimeoutPreemptively(Duration.ofSeconds(20), () -> remote.getPageTree().prefetchPages());
+        } finally {
+            remote.dispose();
+        }
+    }
+
+    @Test
     public void theOldSetUrlDownloadsTheWholeDocumentFirst() throws Exception {
         byte[] bytes = resource("/updater/R&D-05-Carbon.pdf");
         served = bytes;
@@ -392,7 +457,7 @@ public class RangeLoadingTest {
 
     @Test
     public void theOldSetUrlAnswersAChallengeWithTheDefaultAuthenticator() throws Exception {
-        // a URLConnection used the JVM's default Authenticator; the HttpClient that replaced it has to as well
+        // read through a URLConnection, as in 8.0, so the JVM's default Authenticator answers
         byte[] bytes = resource("/updater/R&D-05-Carbon.pdf");
         served = bytes;
         requiredAuthorization = "Basic " + Base64.getEncoder().encodeToString(

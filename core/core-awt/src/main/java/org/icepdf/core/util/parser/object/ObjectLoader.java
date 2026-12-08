@@ -59,6 +59,11 @@ public class ObjectLoader {
             CrossReferenceCompressedEntry compressedEntry = (CrossReferenceCompressedEntry) entry;
             Reference objectStreamRef = compressedEntry.getObjectNumberOfContainingObjectStream();
             ObjectStream objectStream = (ObjectStream) library.getObject(objectStreamRef);
+            if (objectStream == null) {
+                // the object stream couldn't be read: over a range source, its bytes may not have arrived, which
+                // Library has logged; the object isn't cached as missing, so a later look tries again (GH-662)
+                return null;
+            }
             return objectStream.decompressObject(parser, compressedEntry.getIndexWithinObjectStream());
         }
         return null;
