@@ -503,6 +503,48 @@ class ReducedDecodeTest {
         }
     }
 
+    @DisplayName("JBIG2 reductions count the library's page bitmap, not its filtered resize")
+    @Test
+    void jbig2BitmapReached() {
+        assertTrue(ReducedJbig2Decoder.isBitmapAccessible());
+    }
+
+    @DisplayName("JBIG2Globals that aren't globals are ignored: 10578.pdf points them at the page's content stream,"
+            + " which jbig2-imageio 3.0.5 rejects")
+    @Test
+    void jbig2UnreadableGlobals() throws Exception {
+        int width = 101;
+        int height = 67;
+        // object 4 is the page's content stream
+        Document document = document(pdf("/Width " + width + " /Height " + height + " /ColorSpace /DeviceGray"
+                + " /BitsPerComponent 1 /Filter /JBIG2Decode /DecodeParms << /JBIG2Globals 4 0 R >>",
+                jbig2(width, height)));
+        Page page = document.getPageTree().getPage(0);
+        page.init();
+        BufferedImage full = new JBig2Decoder(image(document), null).decode();
+        assertNotNull(full);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                assertEquals(ink(x, y), full.getRGB(x, y) == 0xFF000000, "at " + x + "," + y);
+            }
+        }
+    }
+
+    @DisplayName("a JBIG2 page far larger than its image isn't decoded: a few header bytes can ask for a 2 GB bitmap")
+    @Test
+    void jbig2OversizedPage() throws Exception {
+        assertTrue(JBig2Decoder.isPageSizeSane(101, 67, 101, 67));
+        assertTrue(JBig2Decoder.isPageSizeSane(202, 134, 101, 67));
+        assertFalse(JBig2Decoder.isPageSizeSane(203, 67, 101, 67));
+        assertFalse(JBig2Decoder.isPageSizeSane(0xFFFFFFFFL, 0x7FFFFFFFL, 2550, 3300));
+        assertFalse(JBig2Decoder.isPageSizeSane(0, 67, 101, 67));
+        // the page declares four times the image's width and height
+        Document document = document(pdf("/Width 100 /Height 60 /ColorSpace /DeviceGray /BitsPerComponent 1"
+                + " /Filter /JBIG2Decode", jbig2(400, 240)));
+        document.getPageTree().getPage(0).init();
+        assertNull(new JBig2Decoder(image(document), null).decode());
+    }
+
     @DisplayName("big JBIG2 images, stencil masks included, are candidates")
     @Test
     void jbig2Candidates() throws Exception {

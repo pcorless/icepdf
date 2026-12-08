@@ -201,13 +201,20 @@ final class ReducedFaxDecoder extends AbstractImageDecoder {
          * any past the row's end are unset.  Rows past {@code /Height} are ignored.
          */
         void addRow(byte[] row, int columns) {
+            addRow(row, 0, columns);
+        }
+
+        /**
+         * Adds one row of {@code columns} bits starting at {@code data[offset]}: a row of a packed bitmap.
+         */
+        void addRow(byte[] data, int offset, int columns) {
             if (rowsAdded >= height) {
                 return;
             }
             int bits = Math.min(width, columns);
             int bytes = (bits + 7) >> 3;
             for (int b = 0; b < bytes; b++) {
-                int value = row[b] & 0xFF;
+                int value = data[offset + b] & 0xFF;
                 if (value == 0) {
                     continue;
                 }
@@ -253,9 +260,10 @@ final class ReducedFaxDecoder extends AbstractImageDecoder {
             for (int ox = 0; ox < outWidth; ox++) {
                 int n = rowsInBlock * Math.min(factor, width - (ox << shift));
                 int marked = setBitMarks ? counts[ox] : n - counts[ox];
-                // a stencil's alpha is the share marked; a grey image's level, the share unmarked (white)
-                int share = stencil ? marked : n - marked;
-                out[offset + ox] = (byte) ((255 * share + n / 2) / n);
+                // a grey image's level is the share unmarked (white); a stencil's alpha its complement, the share
+                // marked, so the two agree exactly where they round
+                int white = (255 * (n - marked) + n / 2) / n;
+                out[offset + ox] = (byte) (stencil ? 255 - white : white);
                 counts[ox] = 0;
             }
             rowsInBlock = 0;

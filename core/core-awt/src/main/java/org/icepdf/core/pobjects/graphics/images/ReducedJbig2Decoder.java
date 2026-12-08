@@ -24,20 +24,31 @@ import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferByte;
 import java.awt.image.Raster;
+import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
- * GH-709: a JBIG2 image decoded at a reduced size.  The library still builds the page's 1-bit bitmap, but asked to
- * subsample it converts straight to the reduced size, skipping the full-size conversion that is most of a plain
- * read's peak.  It filters as it reduces, so its output is grey: coverage, which keeps thin strokes visible at a
- * low zoom.
+ * GH-709: a JBIG2 image decoded at a reduced size.  The library builds the page's 1-bit bitmap; that bitmap is then
+ * counted into coverage a block at a time, as {@link ReducedFaxDecoder} counts a CCITT image's rows, so a thin
+ * stroke stays visible at a low zoom.  A stencil mask becomes the fill colour with the share of each pixel the mask
+ * paints as alpha; a grey image, black and white averaged, after its /Decode array.  Anything else returns null,
+ * and the caller draws the full decode.
  * <p>
- * That grey is mapped here, as {@link ReducedFaxDecoder} does for CCITT: a stencil mask becomes the fill colour
- * with the share of each pixel the mask paints as alpha, and a grey image takes its /Decode array.  Anything else
- * returns null, and the caller draws the full decode.
+ * The library has no public way to the bitmap, so it is reached by reflection (its jar is an automatic module,
+ * which opens its packages).  Where that fails the library is asked for the page at the reduced size, through its
+ * filtered resize: the same coverage, but measured at about ten times the allocation.
  */
 final class ReducedJbig2Decoder extends JBig2Decoder {
 
+    private static final Logger logger = Logger.getLogger(ReducedJbig2Decoder.class.getName());
+
     private final int factor;
+
+    // true once read() has returned finished coverage rather than the library's resized page
+    private boolean covered;
 
     /**
      * @param factor the reduction, a power of two
@@ -55,8 +66,105 @@ final class ReducedJbig2Decoder extends JBig2Decoder {
         return super.decode();
     }
 
+    @Override
+    protected BufferedImage read(ImageReader reader) throws IOException {
+        if (BitmapAccess.AVAILABLE) {
+            try {
+                Object page = BitmapAccess.getPage.invoke(reader, 0);
+                Object bitmap = BitmapAccess.getBitmap.invoke(page);
+                BufferedImage image = coverage((byte[]) BitmapAccess.bytes.invoke(bitmap),
+                        (Integer) BitmapAccess.width.invoke(bitmap), (Integer) BitmapAccess.height.invoke(bitmap),
+                        (Integer) BitmapAccess.stride.invoke(bitmap));
+                covered = true;
+                return image;
+            } catch (IllegalAccessException e) {
+                logger.log(Level.FINE, "JBIG2 bitmap not reachable, reducing through the library", e);
+            } catch (InvocationTargetException e) {
+                Throwable cause = e.getCause();
+                if (cause instanceof IOException) {
+                    throw (IOException) cause;
+                }
+                if (cause instanceof RuntimeException) {
+                    throw (RuntimeException) cause;
+                }
+                if (cause instanceof Error) {
+                    throw (Error) cause;
+                }
+                // the library's own checked JBIG2Exception: malformed data
+                throw new IOException(cause);
+            }
+        }
+        return super.read(reader);
+    }
+
+    /** Whether the page bitmap is reachable, so reductions are counted here rather than resized by the library. */
+    static boolean isBitmapAccessible() {
+        return BitmapAccess.AVAILABLE;
+    }
+
     /**
-     * Asks for the page at the reduced size, rounded up as the other reduced decoders round.  Not by source
+     * The page's packed bitmap, a set bit black, counted into coverage at this decoder's factor.
+     */
+    private BufferedImage coverage(byte[] bytes, int bitmapWidth, int bitmapHeight, int stride) {
+        ImageParams params = imageStream.getImageParams();
+        // Under the default /Decode a black sample is black in a grey image and paints in a stencil; [1 0] swaps it
+        boolean setBitMarks = params.getDecode()[0] == 0.0f;
+        boolean stencil = params.isImageMask();
+        Color fill = stencil && graphicsState != null ? graphicsState.getFillColor() : null;
+        ReducedFaxDecoder.Coverage coverage = new ReducedFaxDecoder.Coverage(params.getWidth(), params.getHeight(),
+                factor, fill != null ? fill.getRGB() : 0xFF000000, setBitMarks, stencil);
+        for (int y = 0; y < bitmapHeight; y++) {
+            coverage.addRow(bytes, y * stride, bitmapWidth);
+        }
+        return coverage.finish();
+    }
+
+    /**
+     * Reflective access to the library's page bitmap: {@code JBIG2ImageReader.getPage(int)}, private, and
+     * {@code JBIG2Page.getBitmap()}, protected in a package-private class, then the public {@code Bitmap} getters.
+     * Reading the bitmap this way also skips the library's page cache.
+     */
+    private static final class BitmapAccess {
+        static final Method getPage;
+        static final Method getBitmap;
+        static final Method bytes;
+        static final Method width;
+        static final Method height;
+        static final Method stride;
+        static final boolean AVAILABLE;
+
+        static {
+            Method[] methods = new Method[6];
+            boolean available = false;
+            try {
+                Class<?> reader = Class.forName("org.apache.pdfbox.jbig2.JBIG2ImageReader");
+                Class<?> page = Class.forName("org.apache.pdfbox.jbig2.JBIG2Page");
+                Class<?> bitmap = Class.forName("org.apache.pdfbox.jbig2.Bitmap");
+                methods[0] = reader.getDeclaredMethod("getPage", int.class);
+                methods[1] = page.getDeclaredMethod("getBitmap");
+                methods[0].setAccessible(true);
+                methods[1].setAccessible(true);
+                methods[2] = bitmap.getMethod("getByteArray");
+                methods[3] = bitmap.getMethod("getWidth");
+                methods[4] = bitmap.getMethod("getHeight");
+                methods[5] = bitmap.getMethod("getRowStride");
+                available = true;
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                // absent library, a renamed method or a closed package: the render-size path still works
+                logger.log(Level.FINE, "JBIG2 bitmap access unavailable", e);
+            }
+            getPage = methods[0];
+            getBitmap = methods[1];
+            bytes = methods[2];
+            width = methods[3];
+            height = methods[4];
+            stride = methods[5];
+            AVAILABLE = available;
+        }
+    }
+
+    /**
+     * For the fallback: asks for the page at the reduced size, rounded up as the other reduced decoders round.  Not by source
      * subsampling: the library then keeps one pixel in each block and drops the rest, losing thin strokes
      * (GH-608); a render size goes through its filtered resize.
      */
@@ -74,6 +182,9 @@ final class ReducedJbig2Decoder extends JBig2Decoder {
 
     @Override
     protected BufferedImage finish(BufferedImage image, ImageParams params) {
+        if (covered) {
+            return image;
+        }
         // no render size, so read at full size: no saving, and the caller draws the full decode
         if (image == null || image.getWidth() > ReducedDecode.reduced(params.getWidth(), factor)) {
             return null;

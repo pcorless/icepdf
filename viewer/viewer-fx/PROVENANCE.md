@@ -44,7 +44,7 @@ Transitive through core-awt. Already shipped by the Swing viewer, so not new to 
 
 | Artifact | Version | License |
 |---|---|---|
-| `org.apache.pdfbox:fontbox`, `pdfbox-io`, `jbig2-imageio` | 3.0.8 / 3.0.8 / 3.0.4 | Apache 2.0 |
+| `org.apache.pdfbox:fontbox`, `pdfbox-io`, `jbig2-imageio` | 3.0.8 / 3.0.8 / 3.0.5 | Apache 2.0 |
 | `commons-logging:commons-logging` | 1.4.0 | Apache 2.0 |
 
 ### New in 8.0.0, transitive through core-awt
