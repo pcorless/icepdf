@@ -334,9 +334,11 @@ public abstract class ImageReference implements Callable<BufferedImage> {
         }
         int width = imageStream.getWidth();
         int height = imageStream.getHeight();
-        int factor = ReducedDecode.factorFor(aG, width, height, aX, aY, aW, aH);
+        int minimum = ReducedDecode.minimumFactor(imageStream);
+        int factor = Math.max(minimum, ReducedDecode.factorFor(aG, width, height, aX, aY, aW, aH));
         ImagePool pool = imageStream.getLibrary().getImagePool();
-        if (pool.get(reference) != null) {
+        // a full decode already pooled is drawn, unless it is one the decoder shrank (GH-709)
+        if (minimum < 2 && pool.get(reference) != null) {
             return null;
         }
         if (factor < 2) {
@@ -431,13 +433,14 @@ public abstract class ImageReference implements Callable<BufferedImage> {
             }
         }
         ImagePool pool = imageStream.getLibrary().getImagePool();
-        if (pool.get(reference) != null) {
+        int minimum = ReducedDecode.minimumFactor(imageStream);
+        if (minimum < 2 && pool.get(reference) != null) {
             return;
         }
         int width = imageStream.getWidth();
         int height = imageStream.getHeight();
-        int factor = ReducedDecode.factorFor(width, height, Math.hypot(device.getScaleX(), device.getShearY()),
-                Math.hypot(device.getShearX(), device.getScaleY()));
+        int factor = Math.max(minimum, ReducedDecode.factorFor(width, height,
+                Math.hypot(device.getScaleX(), device.getShearY()), Math.hypot(device.getShearX(), device.getScaleY())));
         if (factor < 2) {
             if (futureTask == null) {
                 submitDecode();

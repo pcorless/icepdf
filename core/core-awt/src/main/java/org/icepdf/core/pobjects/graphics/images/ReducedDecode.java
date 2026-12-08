@@ -215,6 +215,27 @@ public final class ReducedDecode {
         return factorFor(imageWidth, imageHeight, deviceWidth, deviceHeight);
     }
 
+    /**
+     * The least reduction {@code imageStream} should be drawn at on a raster target, whatever the zoom: 1 for most
+     * images.  A CCITT image wider or taller than the decoder's limit ({@code maxImageWidth} and
+     * {@code maxImageHeight}) is shrunk by the full decode, by nearest neighbour, to keep a stencil's palette
+     * whole, which breaks thin strokes up; reduced by the power of two that brings it under the limit, it keeps
+     * them as coverage instead (GH-709).
+     */
+    public static int minimumFactor(ImageStream imageStream) {
+        if (!ImageDecoderFactory.containsFilter(imageStream, ImageDecoderFactory.CCITTFAX_DECODE_FILTERS)) {
+            return 1;
+        }
+        int width = imageStream.getWidth();
+        int height = imageStream.getHeight();
+        int factor = 1;
+        while (factor < MAX_FACTOR && (reduced(width, factor) > AbstractImageDecoder.maxImageWidth
+                || reduced(height, factor) > AbstractImageDecoder.maxImageHeight)) {
+            factor *= 2;
+        }
+        return factor;
+    }
+
     /** Size of one side reduced by {@code factor}, rounding up as the decoders do. */
     public static int reduced(int size, int factor) {
         return (size + factor - 1) / factor;

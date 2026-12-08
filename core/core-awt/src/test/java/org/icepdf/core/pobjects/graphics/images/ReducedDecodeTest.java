@@ -221,6 +221,31 @@ class ReducedDecodeTest {
         assertSamePage(faxPdf(1024, 1024, fax(1024, 1024), "", ""));
     }
 
+    @DisplayName("a CCITT image over the decoder's size limit stays reduced at any zoom: the full decode would shrink it"
+            + " by nearest neighbour, and, pooled, would be drawn at every zoom after")
+    @Test
+    void oversizedCcittIsNeverDecodedInFull() throws Exception {
+        System.setProperty(ReducedDecode.THRESHOLD_PROPERTY, "1");
+        // wide and short, so the zoom alone never asks for a reduction
+        int width = AbstractImageDecoder.maxImageWidth + 10;
+        int height = 40;
+        Document document = document(pdf("/Width " + width + " /Height " + height + " /ImageMask true"
+                + " /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns " + width + " /Rows " + height + " >>",
+                fax(width, height)));
+        Page page = document.getPageTree().getPage(0);
+        page.init();
+        assertEquals(1, ReducedDecode.factorFor(width, height, PAGE * 4, PAGE * 4));
+        assertEquals(2, ReducedDecode.minimumFactor(image(document)));
+        ImagePool pool = document.getCatalog().getLibrary().getImagePool();
+        paint(document, 4f);
+        assertNull(pool.get(IMAGE), "no full decode");
+        BufferedImage reduced = pool.getReduced(IMAGE);
+        assertNotNull(reduced, "reduced by two instead");
+        assertEquals(ReducedDecode.reduced(width, 2), reduced.getWidth());
+        Document small = document(faxPdf(1024, 1024, fax(1024, 1024), "", ""));
+        assertEquals(1, ReducedDecode.minimumFactor(image(small)), "an image under the limit has no minimum");
+    }
+
     @DisplayName("a CCITT stencil mask drawn small paints the same page reduced, in its fill colour")
     @Test
     void ccittStencilSamePage() throws Exception {
