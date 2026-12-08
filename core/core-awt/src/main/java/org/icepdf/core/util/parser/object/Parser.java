@@ -17,7 +17,7 @@
 package org.icepdf.core.util.parser.object;
 
 
-import org.icepdf.core.internal.DocumentSource;
+import org.icepdf.core.io.source.DocumentSource;
 import org.icepdf.core.pobjects.*;
 import org.icepdf.core.pobjects.structure.CrossReference;
 import org.icepdf.core.pobjects.structure.CrossReferenceStream;

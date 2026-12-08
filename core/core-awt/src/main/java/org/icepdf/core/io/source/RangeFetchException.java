@@ -13,18 +13,21 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.icepdf.core.internal;
+package org.icepdf.core.io.source;
+
+import java.io.IOException;
 
 /**
- * What one fetch took (GH-662), filled in by the {@link RangeFetcher} as it goes, so it's known even when the
- * fetch fails.
+ * Bytes of a remote document could not be fetched (GH-662): a network or server failure, not a damaged file, so
+ * nothing should be rebuilt because of it. Asking again may succeed.
  */
-public final class FetchAttempt {
+public class RangeFetchException extends IOException {
 
-    /** The HTTP status of the last answer; 0 until one comes. */
-    public volatile int status;
-    /** Requests made again after a busy answer. */
-    public volatile int retries;
-    /** Time spent waiting before those. */
-    public volatile long retryWaitMillis;
+    public RangeFetchException(String message) {
+        super(message);
+    }
+
+    public RangeFetchException(String message, Throwable cause) {
+        super(message, cause);
+    }
 }

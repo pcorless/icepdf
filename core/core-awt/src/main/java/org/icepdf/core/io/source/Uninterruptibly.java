@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.icepdf.core.internal;
+package org.icepdf.core.io.source;
 
 /**
  * Sleeps that don't heed interrupts (GH-662): the viewer interrupts the renders it cancels, and what they wait for

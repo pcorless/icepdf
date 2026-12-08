@@ -15,7 +15,7 @@
  */
 package org.icepdf.core.pobjects;
 
-import org.icepdf.core.internal.RangeCache;
+import org.icepdf.core.io.source.RangeCache;
 import org.icepdf.core.util.Defs;
 
 import java.net.http.HttpClient;

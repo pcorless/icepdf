@@ -17,8 +17,8 @@ package org.icepdf.core.util;
 
 import org.icepdf.core.SecurityCallback;
 import org.icepdf.core.exceptions.PDFSecurityException;
-import org.icepdf.core.internal.DocumentSource;
-import org.icepdf.core.internal.RangeFetchException;
+import org.icepdf.core.io.source.DocumentSource;
+import org.icepdf.core.io.source.RangeFetchException;
 import org.icepdf.core.pobjects.*;
 import org.icepdf.core.pobjects.acroform.InteractiveForm;
 import org.icepdf.core.pobjects.acroform.SignatureHandler;
