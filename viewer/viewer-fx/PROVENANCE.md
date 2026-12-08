@@ -51,7 +51,7 @@ Transitive through core-awt. Already shipped by the Swing viewer, so not new to 
 
 | Artifact | Version | License | Notes |
 |---|---|---|---|
-| `com.github.pcorless:jpx-imageio` | 0.1.0 | Apache 2.0; includes code derived from OpenJPEG 2.5.4 under BSD-2-Clause | JPEG 2000 (`JPXDecode`) decoding, an ImageIO plug-in. New for 8.0.0; replaces JJ2000 (`jai-imageio-jpeg2000`), which core left out and only the viewer apps bundled. The fat jars and the distribution carry its notice and the OpenJPEG licence (`licenses/jpx-imageio-NOTICE.txt`, `licenses/jpx-imageio-OpenJPEG-LICENSE.txt`; the jar's own copy sits at `META-INF/licenses/OpenJPEG-LICENSE.txt`). NOTICE entry in the root `NOTICE`. |
+| `com.github.pcorless:jpx-imageio` | 0.2.0 | Apache 2.0; includes code derived from OpenJPEG 2.5.4 under BSD-2-Clause | JPEG 2000 (`JPXDecode`) decoding, an ImageIO plug-in. New for 8.0.0; replaces JJ2000 (`jai-imageio-jpeg2000`), which core left out and only the viewer apps bundled. The fat jars and the distribution carry its notice and the OpenJPEG licence (`licenses/jpx-imageio-NOTICE.txt`, `licenses/jpx-imageio-OpenJPEG-LICENSE.txt`; the jar's own copy sits at `META-INF/licenses/OpenJPEG-LICENSE.txt`). NOTICE entry in the root `NOTICE`. |
 
 If an application excludes jpx-imageio, core skips JPX images and logs one WARNING;
 `JpxDecoder.isDecoderAvailable()` reports it.

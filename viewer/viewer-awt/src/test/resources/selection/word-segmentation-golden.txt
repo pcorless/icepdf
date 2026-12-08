@@ -11,11 +11,11 @@
   XR650R / XR400R
 
 === xr_650 p5 - vertical SPECIFICATIONS heading + labels ===
-   Engine
+  Engine
   Bore and stroke
   Compression ratio
-   Carburetion
-   Ignition
+  Carburetion
+  Ignition
   Transmission
   Final drive
   Front suspension
@@ -24,9 +24,9 @@
   Rear brake
   Front tire
   Rear tire
-   Wheelbase
-   Rake
-   Trail
+  Wheelbase
+  Rake
+  Trail
   Seat height
   Ground clearance
   SPECIFICATIONS
@@ -35,15 +35,15 @@
   Honda Genuine
   Accessories ™
   649cc SOHC liquid-cooled
-   single-cylinder
+  single-cylinder
   100.0 x 82.6mm
-   10.0:1
+  10.0:1
   Keihinnull 40.0mm piston-valve
   Solid-state CD with
   electronic advance
   Five-speed
   #520 O-ring-sealed chain;
-  14T/ 48T
+  14T/48T
   46mm leading-axle Kayaba
   cartridge fork with compres-
   sion- and rebound-damping
@@ -53,13 +53,13 @@
   sion and rebound-damping
   adjustability; 12.1-inch travel
   Single disc with twin-piston
-   caliper
+  caliper
   Single disc with single-piston
-   caliper
-   80/100-21
-   110/100-18
+  caliper
+  80/100-21
+  110/100-18
   58.3 inches
-   27.8˚
+  27.8˚
   4.3 inches
   36.8 inches
   12.0 inches
@@ -83,15 +83,15 @@
   drugs or alcohol, and never use the street as a racetrack. Inspect your
   XR650R XR650L XR400R XR250R
   644cc RFVC air-cooled
-   single-cylinder
+  single-cylinder
   100.0 x 82.0mm
-   8.3:1
+  8.3:1
   42.5mm diaphram-type CV
   Solid-state CD with
   electronic advance
   Five-speed
   #520 O-ring-sealed chain;
-  15T/ 45T
+  15T/45T
   43mm air-adjustable lead-
   ing-axle Showa cartridge
   fork with compression-
@@ -102,13 +102,13 @@
   sion and rebound-damping
   adjustability; 11.0-inch travel
   Single disc with twin-piston
-   caliper
+  caliper
   Single disc with single-piston
-   caliper
-   3.00-21
-   4.60-18
+  caliper
+  3.00-21
+  4.60-18
   57.3 inches
-   27.0˚
+  27.0˚
   4.0 inches
   37.0 inches
   13.0 inches
@@ -118,15 +118,15 @@
   17-inch work stand
   rider training.
   397cc RFVC air-cooled
-   single-cylinder
+  single-cylinder
   85.0 x 70.0mm
-   9.3:1
+  9.3:1
   36.0mm piston-valve
   Solid-state CD with
   electronic advance
   Five-speed
   #520 O-ring-sealed chain;
-  15T/ 45T
+  15T/45T
   43mm leading-axle Showa
   cartridge fork with compres-
   sion- and rebound-damping
@@ -136,13 +136,13 @@
   sion and rebound-damping
   adjustability; 11.8-inch travel
   Single disc with twin-piston
-   caliper
+  caliper
   Single disc with single-piston
-   caliper
-   80/100-21
-   110/100-18
+  caliper
+  80/100-21
+  110/100-18
   56.1 inches
-   25.3˚
+  25.3˚
   3.7 inches
   36.6 inches
   12.2 inches
@@ -154,7 +154,7 @@
   XR or XRL before riding, read your owner’s manual, and check your
   HRCAnull guide or the HRCA website concerning reimbursement through
   the Honda Rider’s Club of America
-   *
+  *
   Always obey local laws, use common sense, and respect the rights of
   others when you ride. Make sure you have a proper license when riding
   your XR650L on public roads, always obtain written permission before
@@ -165,15 +165,15 @@
   riding areas. Keep your riding areas clean, and never modify your
   motorcycle’s silencer, spark arrestor or exhaust system.
   249cc RFVC air-cooled
-   single-cylinder
+  single-cylinder
   73.0 x 59.5mm
-   10.2:1
+  10.2:1
   30.0mm piston-valve
   Solid-state CD with
   electronic advance
   Six-speed
   #520 O-ring-sealed chain;
-  13T/ 48T
+  13T/48T
   41mm leading-axle Kayaba
   cartridge fork with compres-
   sion-damping adjustability;
@@ -183,13 +183,13 @@
   sion and rebound-damping
   adjustability; 10.6-inch travel
   Single disc with twin-piston
-   caliper
+  caliper
   Single disc with single-piston
-   caliper
-   80/100-21
-   100/100-18
+  caliper
+  80/100-21
+  100/100-18
   55.1 inches
-   24.8˚
+  24.8˚
   3.6 inches
   36.0 inches
   12.4 inches
@@ -229,9 +229,9 @@
   motorcycles purchased from participating dealers in the U.S. †† Excludes personal watercraft (PWC). ‡ Financing available on
   approved credit by AHFC. ‡‡ Financing available to qualified customers subject to credit approval from GE Retail Sales Finance on the
   Honda Card program at participating dealers. California versions may differ slightly due to emissions equipment. Rearview mirrors
-  are standard equipment on all Honda streetbikes. Performance First,™ Shadow,null Shadow Sabre,™ Sabre,™ Shadow Spirit,™ VT ,™
+  are standard equipment on all Honda streetbikes. Performance First,™ Shadow,null Shadow Sabre,™ Sabre,™ Shadow Spirit,™ VT,™
   Honda Genuine Accessories,™ HRCA,null Honda Rider’s Club of America,™ Pro Honda,™ Honda Card ™ and Stupid hurtsnull are trademarks
-  of Honda Motor Co., Ltd. ©2003 American Honda Motor Co., Inc. (9/03) Printed in the U.S.A . A1971
+  of Honda Motor Co., Ltd. ©2003 American Honda Motor Co., Inc. (9/03) Printed in the U.S.A. A1971
   honda.com
 
 === test_print p1 - plain single column (control) ===
