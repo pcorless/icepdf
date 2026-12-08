@@ -15,11 +15,15 @@
  */
 package org.icepdf.core.pobjects.graphics.images;
 
+import org.icepdf.core.pobjects.DictionaryEntries;
 import org.icepdf.core.pobjects.Document;
+import org.icepdf.core.pobjects.Name;
 import org.icepdf.core.pobjects.Page;
 import org.icepdf.core.pobjects.Reference;
 import org.icepdf.core.pobjects.graphics.images.references.ImagePool;
 import org.icepdf.core.util.GraphicsRenderingHints;
+import org.icepdf.core.util.Library;
+import org.icepdf.core.util.updater.writeables.image.FaxEncoder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -27,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -299,6 +304,91 @@ class ReducedDecodeTest {
     }
 
     /** The reduced decode, by 4 and by 8, against the full decode box filtered the same way. */
+    @DisplayName("CCITT group 4: the reduced decode, a row at a time, is the full decode box filtered (GH-709)")
+    @Test
+    void ccitt() throws Exception {
+        assertFaxBoxFiltered("");
+    }
+
+    @DisplayName("CCITT with BlackIs1 false, the default: every sample inverted")
+    @Test
+    void ccittBlackIs0() throws Exception {
+        assertFaxBoxFiltered(" /BlackIs1 false");
+    }
+
+    @DisplayName("CCITT with an inverting decode array")
+    @Test
+    void ccittInvertingDecode() throws Exception {
+        assertFaxBoxFiltered("", " /Decode [1 0]");
+    }
+
+    @DisplayName("big CCITT images are candidates; stencil masks and JBIG2 aren't, yet")
+    @Test
+    void ccittCandidates() throws Exception {
+        byte[] fax = fax(2100, 2000);
+        Document big = document(faxPdf(2100, 2000, fax, "", ""));
+        assertTrue(ReducedDecode.isCandidate(image(big)));
+        Document stencil = document(pdf("/Width 2100 /Height 2000 /ImageMask true /Filter /CCITTFaxDecode"
+                + " /DecodeParms << /K -1 /Columns 2100 /Rows 2000 >>", fax));
+        assertFalse(ReducedDecode.isCandidate(image(stencil)), "a stencil mask needs the painter's support first");
+        Document jbig2 = document(pdf("/Width 2100 /Height 2000 /ColorSpace /DeviceGray /BitsPerComponent 1"
+                + " /Filter /JBIG2Decode", new byte[16]));
+        assertFalse(ReducedDecode.isCandidate(image(jbig2)));
+    }
+
+    private void assertFaxBoxFiltered(String decodeParms) throws Exception {
+        assertFaxBoxFiltered(decodeParms, "");
+    }
+
+    private void assertFaxBoxFiltered(String decodeParms, String extra) throws Exception {
+        // sizes that don't divide by the factor, or by 8, so edge blocks and row padding both show
+        int width = 101;
+        int height = 67;
+        Document document = document(faxPdf(width, height, fax(width, height), decodeParms, extra));
+        Page page = document.getPageTree().getPage(0);
+        page.init();
+        ImageStream image = image(document);
+        BufferedImage full = image.getImage(null, page.getResources());
+        assertNotNull(full);
+        for (int factor : new int[]{2, 4, 8}) {
+            BufferedImage reduced = image.getReducedImage(null, page.getResources(), factor);
+            assertNotNull(reduced, "by " + factor);
+            assertEquals(ReducedDecode.reduced(width, factor), reduced.getWidth());
+            assertEquals(ReducedDecode.reduced(height, factor), reduced.getHeight());
+            for (int oy = 0; oy < reduced.getHeight(); oy++) {
+                for (int ox = 0; ox < reduced.getWidth(); ox++) {
+                    int expected = boxAverage(full, ox * factor, oy * factor, factor);
+                    int d = maxChannelDifference(expected, reduced.getRGB(ox, oy));
+                    assertTrue(d <= 2, decodeParms + extra + " by " + factor + " at " + ox + "," + oy + ": "
+                            + Integer.toHexString(expected) + " vs " + Integer.toHexString(reduced.getRGB(ox, oy)));
+                }
+            }
+        }
+    }
+
+    /** Group 4 data for a black-and-white pattern: thin lines both ways, a diagonal and solid blocks. */
+    private static byte[] fax(int width, int height) throws Exception {
+        BufferedImage pattern = new BufferedImage(width, height, BufferedImage.TYPE_BYTE_BINARY);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                boolean ink = x % 9 == 0 || y % 7 == 0 || x == y || (x / 13 + y / 11) % 5 == 0;
+                pattern.setRGB(x, y, ink ? 0xFF000000 : 0xFFFFFFFF);
+            }
+        }
+        DictionaryEntries entries = new DictionaryEntries();
+        entries.put(new Name("Width"), width);
+        entries.put(new Name("Height"), height);
+        ImageStream stream = new ImageStream(new Library(), entries, ByteBuffer.wrap(new byte[0]));
+        stream.setDecodedImage(pattern);
+        return new FaxEncoder(stream).encode().getRawBytes();
+    }
+
+    private static byte[] faxPdf(int width, int height, byte[] fax, String decodeParms, String extra) {
+        return pdf("/Width " + width + " /Height " + height + " /ColorSpace /DeviceGray /BitsPerComponent 1" + extra
+                + " /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns " + width + " /Rows " + height
+                + decodeParms + " >>", fax);
+    }
+
     private void assertBoxFiltered(String colourSpace, int bpc, int components, Integer levels) throws Exception {
         // sizes that don't divide by the factor, so the edge blocks are partial
         int width = 101;

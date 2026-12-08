@@ -37,7 +37,9 @@ import java.awt.geom.AffineTransform;
  * ({@link ReducedRasterDecoder}), so the full raster never exists;</li>
  * <li>JPEG 2000: the reader discards resolution levels, the wavelet's own low-pass;</li>
  * <li>JPEG: a full decode, box filtered; the reader's own subsampling drops pixels, and thin lines
- * with them.</li>
+ * with them;</li>
+ * <li>CCITT fax: a row at a time into the same box filter ({@link ReducedFaxDecoder}), for a 1-bit grey
+ * image that isn't a stencil mask (GH-709).</li>
  * </ul>
  * Only images without masks are reduced, and only on a raster target: printing and export get the
  * full image.  {@value #ENABLED_PROPERTY} turns it off; {@value #THRESHOLD_PROPERTY} (MB, of the full
@@ -83,9 +85,12 @@ public final class ReducedDecode {
                 || imageStream.getEntries().get(SMASK_IN_DATA_KEY) != null) {
             return false;
         }
-        if (ImageDecoderFactory.containsFilter(imageStream, ImageDecoderFactory.CCITTFAX_DECODE_FILTERS)
-                || ImageDecoderFactory.containsFilter(imageStream, ImageDecoderFactory.JBIG2_DECODE_FILTERS)) {
+        if (ImageDecoderFactory.containsFilter(imageStream, ImageDecoderFactory.JBIG2_DECODE_FILTERS)) {
             return false;
+        }
+        if (ImageDecoderFactory.containsFilter(imageStream, ImageDecoderFactory.CCITTFAX_DECODE_FILTERS)) {
+            // the colour space, which may be a named resource, is checked when it's decoded (decoderFor)
+            return true;
         }
         if (!isPlainSamples(imageStream)) {
             // JPEG and JPEG 2000 decoders already scale a really big image down to about 1500px as they
@@ -142,6 +147,9 @@ public final class ReducedDecode {
                 return null;
             }
             decoder = new JpxDecoder(imageStream, graphicsState);
+        } else if (ImageDecoderFactory.containsFilter(imageStream, ImageDecoderFactory.CCITTFAX_DECODE_FILTERS)) {
+            return ReducedFaxDecoder.isReducible(params)
+                    ? new ReducedFaxDecoder(imageStream, graphicsState, reduction) : null;
         } else if (isPlainSamples(imageStream)) {
             return new ReducedRasterDecoder(imageStream, graphicsState, reduction);
         } else {
