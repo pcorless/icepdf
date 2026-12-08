@@ -26,6 +26,7 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.util.List;
+import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -34,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -103,11 +105,16 @@ public class RangeRequestLimitsTest {
             exchange.sendResponseHeaders(206, 50_000_000);
             try (OutputStream out = exchange.getResponseBody()) {
                 out.write(new byte[1024]);
+                // the JDK 26 server drops a short answer it still holds when the handler closes, sending nothing
+                // at all; flushing puts the headers and the 1 KB on the wire, as a real server would
+                out.flush();
             } catch (IOException e) {
                 // the client hung up
             }
         });
-        assertThrows(IOException.class, () -> HttpRangeFetcher.open(client(), uri, Map.of(), null, 1024));
+        // the server holds the connection open, so a client that kept reading after refusing would wait forever
+        assertTimeoutPreemptively(Duration.ofSeconds(20), () -> assertThrows(IOException.class,
+                () -> HttpRangeFetcher.open(client(), uri, Map.of(), null, 1024)));
     }
 
     // ---- Content-Range -------------------------------------------------------------------------------------
