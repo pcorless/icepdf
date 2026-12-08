@@ -58,7 +58,7 @@ public class Parser {
     private static final byte[] STREAM_LF = {115, 116, 114, 101, 97, 109, 10};
     private static final byte[] STREAM_CRLF = {115, 116, 114, 101, 97, 109, 13};
     //                                                         s    t    a    r   t    x    r    e    f
-    private static final byte[] START_XREF_MARKER = new byte[]{115, 116, 97, 114, 116, 120, 114, 101, 102};
+    public static final byte[] START_XREF_MARKER = new byte[]{115, 116, 97, 114, 116, 120, 114, 101, 102};
 
     /**
      * A stream's /Length past this is checked, by fetching where its endstream should be, before the stream is
