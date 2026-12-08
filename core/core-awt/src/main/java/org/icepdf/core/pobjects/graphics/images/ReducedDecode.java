@@ -38,8 +38,8 @@ import java.awt.geom.AffineTransform;
  * <li>JPEG 2000: the reader discards resolution levels, the wavelet's own low-pass;</li>
  * <li>JPEG: a full decode, box filtered; the reader's own subsampling drops pixels, and thin lines
  * with them;</li>
- * <li>CCITT fax: a row at a time into the same box filter ({@link ReducedFaxDecoder}), for a 1-bit grey
- * image that isn't a stencil mask (GH-709).</li>
+ * <li>CCITT fax: a row at a time into per-block coverage ({@link ReducedFaxDecoder}), for a stencil mask
+ * or a 1-bit grey image (GH-709).</li>
  * </ul>
  * Only images without masks are reduced, and only on a raster target: printing and export get the
  * full image.  {@value #ENABLED_PROPERTY} turns it off; {@value #THRESHOLD_PROPERTY} (MB, of the full
@@ -80,7 +80,7 @@ public final class ReducedDecode {
         if ((long) params.getWidth() * params.getHeight() * 4 < threshold) {
             return false;
         }
-        if (params.isImageMask() || imageStream.getEntries().get(ImageParams.SMASK_KEY) != null
+        if (imageStream.getEntries().get(ImageParams.SMASK_KEY) != null
                 || imageStream.getEntries().get(ImageParams.MASK_KEY) != null
                 || imageStream.getEntries().get(SMASK_IN_DATA_KEY) != null) {
             return false;
@@ -89,8 +89,12 @@ public final class ReducedDecode {
             return false;
         }
         if (ImageDecoderFactory.containsFilter(imageStream, ImageDecoderFactory.CCITTFAX_DECODE_FILTERS)) {
-            // the colour space, which may be a named resource, is checked when it's decoded (decoderFor)
+            // a stencil mask too, as coverage (GH-709); the colour space, which may be a named resource, is
+            // checked when it's decoded (decoderFor)
             return true;
+        }
+        if (params.isImageMask()) {
+            return false;
         }
         if (!isPlainSamples(imageStream)) {
             // JPEG and JPEG 2000 decoders already scale a really big image down to about 1500px as they

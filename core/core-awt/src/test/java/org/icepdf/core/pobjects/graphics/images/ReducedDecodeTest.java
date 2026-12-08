@@ -20,6 +20,8 @@ import org.icepdf.core.pobjects.Document;
 import org.icepdf.core.pobjects.Name;
 import org.icepdf.core.pobjects.Page;
 import org.icepdf.core.pobjects.Reference;
+import org.icepdf.core.pobjects.graphics.GraphicsState;
+import org.icepdf.core.pobjects.graphics.Shapes;
 import org.icepdf.core.pobjects.graphics.images.references.ImagePool;
 import org.icepdf.core.util.GraphicsRenderingHints;
 import org.icepdf.core.util.Library;
@@ -28,6 +30,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
@@ -211,6 +214,19 @@ class ReducedDecodeTest {
                 jpeg.toByteArray()));
     }
 
+    @DisplayName("a CCITT grey image drawn small paints the same page reduced")
+    @Test
+    void ccittSamePage() throws Exception {
+        assertSamePage(faxPdf(1024, 1024, fax(1024, 1024), "", ""));
+    }
+
+    @DisplayName("a CCITT stencil mask drawn small paints the same page reduced, in its fill colour")
+    @Test
+    void ccittStencilSamePage() throws Exception {
+        assertSamePage(pdf("/Width 1024 /Height 1024 /ImageMask true /Filter /CCITTFaxDecode"
+                + " /DecodeParms << /K -1 /Columns 1024 /Rows 1024 >>", fax(1024, 1024), "0.13 0.38 0.75 rg "));
+    }
+
     private void assertSamePage(byte[] pdf) throws Exception {
         System.setProperty(ReducedDecode.THRESHOLD_PROPERTY, "1");
         Document document = document(pdf);
@@ -322,7 +338,7 @@ class ReducedDecodeTest {
         assertFaxBoxFiltered("", " /Decode [1 0]");
     }
 
-    @DisplayName("big CCITT images are candidates; stencil masks and JBIG2 aren't, yet")
+    @DisplayName("big CCITT images, stencil masks included, are candidates; JBIG2 isn't, yet")
     @Test
     void ccittCandidates() throws Exception {
         byte[] fax = fax(2100, 2000);
@@ -330,10 +346,78 @@ class ReducedDecodeTest {
         assertTrue(ReducedDecode.isCandidate(image(big)));
         Document stencil = document(pdf("/Width 2100 /Height 2000 /ImageMask true /Filter /CCITTFaxDecode"
                 + " /DecodeParms << /K -1 /Columns 2100 /Rows 2000 >>", fax));
-        assertFalse(ReducedDecode.isCandidate(image(stencil)), "a stencil mask needs the painter's support first");
+        assertTrue(ReducedDecode.isCandidate(image(stencil)), "a stencil mask reduces to coverage");
         Document jbig2 = document(pdf("/Width 2100 /Height 2000 /ColorSpace /DeviceGray /BitsPerComponent 1"
                 + " /Filter /JBIG2Decode", new byte[16]));
         assertFalse(ReducedDecode.isCandidate(image(jbig2)));
+    }
+
+    @DisplayName("a CCITT stencil mask reduces to the fill colour, with the share of each block it paints as alpha")
+    @Test
+    void ccittStencil() throws Exception {
+        assertStencilCoverage("", "");
+    }
+
+    @DisplayName("a CCITT stencil mask with BlackIs1 true")
+    @Test
+    void ccittStencilBlackIs1() throws Exception {
+        assertStencilCoverage(" /BlackIs1 true", "");
+    }
+
+    @DisplayName("a CCITT stencil mask with an inverting decode array paints the other samples")
+    @Test
+    void ccittStencilInvertingDecode() throws Exception {
+        assertStencilCoverage("", " /Decode [1 0]");
+    }
+
+    private void assertStencilCoverage(String decodeParms, String extra) throws Exception {
+        int width = 101;
+        int height = 67;
+        Document document = document(pdf("/Width " + width + " /Height " + height + " /ImageMask true" + extra
+                + " /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns " + width + " /Rows " + height
+                + decodeParms + " >>", fax(width, height)));
+        Page page = document.getPageTree().getPage(0);
+        page.init();
+        ImageStream image = image(document);
+        GraphicsState graphicsState = new GraphicsState((Shapes) null);
+        Color fill = new Color(0x20, 0x60, 0xC0);
+        graphicsState.setFillColor(fill);
+        BufferedImage full = image.getImage(graphicsState, page.getResources());
+        assertNotNull(full);
+        for (int factor : new int[]{2, 4, 8}) {
+            BufferedImage reduced = image.getReducedImage(graphicsState, page.getResources(), factor);
+            assertNotNull(reduced, "by " + factor);
+            assertEquals(ReducedDecode.reduced(width, factor), reduced.getWidth());
+            assertEquals(ReducedDecode.reduced(height, factor), reduced.getHeight());
+            boolean partial = false;
+            for (int oy = 0; oy < reduced.getHeight(); oy++) {
+                for (int ox = 0; ox < reduced.getWidth(); ox++) {
+                    int painted = 0;
+                    int n = 0;
+                    for (int y = oy * factor; y < Math.min(oy * factor + factor, height); y++) {
+                        for (int x = ox * factor; x < Math.min(ox * factor + factor, width); x++) {
+                            int argb = full.getRGB(x, y);
+                            if ((argb >>> 24) != 0) {
+                                assertEquals(fill.getRGB(), argb, "the full decode paints the fill");
+                                painted++;
+                            }
+                            n++;
+                        }
+                    }
+                    int argb = reduced.getRGB(ox, oy);
+                    int alpha = argb >>> 24;
+                    String at = decodeParms + extra + " by " + factor + " at " + ox + "," + oy;
+                    assertTrue(Math.abs(alpha - Math.round(255f * painted / n)) <= 1, at + ": alpha " + alpha
+                            + " for " + painted + " of " + n);
+                    if (alpha != 0) {
+                        // not darkened toward the unpainted pixels' colour, as averaging un-premultiplied would
+                        assertEquals(fill.getRGB() & 0xFFFFFF, argb & 0xFFFFFF, at);
+                    }
+                    partial |= alpha > 0 && alpha < 255;
+                }
+            }
+            assertTrue(partial, "thin lines give partial coverage by " + factor);
+        }
     }
 
     private void assertFaxBoxFiltered(String decodeParms) throws Exception {
@@ -499,12 +583,17 @@ class ReducedDecodeTest {
 
     /** A one page PDF drawing image object 5, {@code dictionary} plus {@code data}, over the whole page. */
     private static byte[] pdf(String dictionary, byte[] data) {
+        return pdf(dictionary, data, "");
+    }
+
+    /** As {@link #pdf(String, byte[])}, with {@code operators}, such as a fill colour, before the image is drawn. */
+    private static byte[] pdf(String dictionary, byte[] data, String operators) {
         List<String> objects = new ArrayList<>();
         objects.add("<< /Type /Catalog /Pages 2 0 R >>");
         objects.add("<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
         objects.add("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + PAGE + " " + PAGE + "]"
                 + " /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>");
-        String content = "q " + PAGE + " 0 0 " + PAGE + " 0 0 cm /Im1 Do Q";
+        String content = "q " + operators + PAGE + " 0 0 " + PAGE + " 0 0 cm /Im1 Do Q";
         objects.add("<< /Length " + content.length() + " >>\nstream\n" + content + "\nendstream");
         objects.add("<< /Type /XObject /Subtype /Image " + dictionary + " /Length " + data.length + " >>\nstream\n"
                 + new String(data, StandardCharsets.ISO_8859_1) + "\nendstream");
