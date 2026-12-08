@@ -74,7 +74,8 @@
                 <version>2.3</version>
             </plugin>
             <!-- the tests are compiled into the org.icepdf.fx module; RasterBench reads the JVM's
-                 memory beans, which the library itself never needs. -->
+                 memory beans and the Open URL tests serve documents from the JDK's HTTP server, neither of
+                 which the library itself needs. -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
@@ -84,9 +85,9 @@
                         <configuration>
                             <compilerArgs>
                                 <arg>--add-modules</arg>
-                                <arg>java.management,jdk.management</arg>
+                                <arg>java.management,jdk.management,jdk.httpserver</arg>
                                 <arg>--add-reads</arg>
-                                <arg>org.icepdf.fx=java.management,jdk.management</arg>
+                                <arg>org.icepdf.fx=java.management,jdk.management,jdk.httpserver</arg>
                             </compilerArgs>
                         </configuration>
                     </execution>
