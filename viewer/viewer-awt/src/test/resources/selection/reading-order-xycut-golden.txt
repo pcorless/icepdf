@@ -11,11 +11,11 @@
   L009 y=  429.9 x=  143.9..480.0    let you extend virtually all of your Honda’s great warranty 
   L010 y=  417.9 x=  143.9..480.0    America.† Open to all Honda owners,†† the real-world benefit
   L011 y=  405.9 x=  143.9..480.0    HRCA. Interested in some accessories to make your XR or XRL 
-  L012 y=  393.9 x=  143.9..445.4    selection of Honda Genuine Accessories. Time for service? Be
+  L012 y=  393.9 x=  143.9..447.2    selection of Honda Genuine Accessories. Time for service? Be
   L013 y=  393.9 x=  444.6..480.0    ™ Oils and
   L014 y=  381.9 x=  143.9..480.0    Chemicals. And if you’re looking for a way to pay for your n
   L015 y=  369.9 x=  143.9..480.0    gestions. First, ask about the American Honda Finance Corpor
-  L016 y=  357.9 x=  143.9..454.6    can set everything up for you right in the showroom. Another
+  L016 y=  357.9 x=  143.9..456.4    can set everything up for you right in the showroom. Another
   L017 y=  357.9 x=  454.6..480.0    ™ revolv-
   L018 y=  345.9 x=  143.9..480.0    ing charge card.‡‡ You can use the Honda Card to purchase Ho
   L019 y=  333.9 x=  143.9..480.0    And make sure to ask your Honda Dealer about MSF rider train
@@ -52,12 +52,12 @@
   L015 y=  401.6 x=   77.1..292.1    software easy to implement and easy to embed in its
   L016 y=  384.6 x=   77.1..300.1    products. “At the end of the day, utility pricing, although
   L017 y=  367.6 x=   77.1..298.6    gaining in popularity, is still relatively new for customers
-  L018 y=  350.6 x=   77.1..179.4    and software publishers .”
+  L018 y=  350.6 x=   77.1..179.4    and software publishers.”
   L019 y=  326.6 x=   77.1..298.7    Hogan points out one caveat that other software vendors
   L020 y=  309.6 x=   77.1..293.7    should consider when evaluating this approach: “Not
   L021 y=  292.6 x=   77.1..300.0    all buyers will be attracted to utility pricing so publisher
   L022 y=  275.6 x=   77.1..298.1    should view it as an extension to their current offerings
-  L023 y=  258.6 x=   77.1..188.1    rather than a replacement .”
+  L023 y=  258.6 x=   77.1..188.1    rather than a replacement.”
   L024 y=  234.6 x=   77.1..298.6    Hogan also cites three key questions for software vendors
   L025 y=  217.6 x=   77.1..285.4    considering utility pricing: First, what market forces
   L026 y=  200.6 x=   77.1..295.8    are driving you and your customers toward utility-based
@@ -70,12 +70,12 @@
   L033 y=   46.0 x=   76.7..153.5    Macrovision Corporation
   L034 y=   37.0 x=   76.7..232.2    2830 De La Cruz Boulevard, Santa Clara, CA 95050
   L035 y=   28.0 x=   76.7..223.1    US +1 888-755-0861 Int’l +44 (0) 870-873-6300
-  L036 y=   19.0 x=   76.7..145.9    www.macrovision .com
+  L036 y=   19.0 x=   76.7..145.9    www.macrovision.com
   L037 y=  670.3 x=  319.4..527.4    Says Hogan, “A major benefit of Macrovision’s utility
   L038 y=  653.3 x=  319.4..515.4    pricing is being able to create a new offering for
   L039 y=  636.3 x=  319.4..531.2    existing and new buyers to consider. And that usually
   L040 y=  619.3 x=  319.4..530.0    translates into new revenue streams and an increasing
-  L041 y=  602.3 x=  319.4..514.1    ability to be more responsive to your customers .”
+  L041 y=  602.3 x=  319.4..514.1    ability to be more responsive to your customers.”
   L042 y=  578.3 x=  319.4..396.0    About Macrovision
   L043 y=  561.3 x=  319.4..531.9    Macrovision Corporation (Nasdaq:MVSN) is the market
   L044 y=  544.3 x=  319.4..520.7    leader in electronic licensing, copy protection, and
@@ -87,7 +87,7 @@
   L050 y=  442.3 x=  319.4..523.2    universal licensing platform, enables customers to
   L051 y=  425.3 x=  319.4..512.3    easily price, package and protect their software.
   L052 y=  408.3 x=  319.4..518.7    More than 3000 software publishers have shipped
-  L053 y=  391.3 x=  319.4..371.7    FLEXenabled
+  L053 y=  391.3 x=  319.4..374.2    FLEXenabled
   L054 y=  391.3 x=  371.7..520.7    tm software, and hundreds of Fortune
   L055 y=  374.3 x=  319.4..519.1    1000 companies use Macrovision technologies to
   L056 y=  357.3 x=  319.4..530.4    better manage their software licenses. The company
@@ -134,7 +134,7 @@
   L005 y=  731.3 x=   70.9..409.3    del abismo? Un narciso que ama a todo el mundo?
 
 === reference addendum p1 - dense reference layout [/redact/pdf_reference_addendum_redaction.pdf p0] ===
-  L000 y=  662.2 x=   70.5..114.7    bbc
+  L000 y=  662.2 x=   70.5..136.8    bbc
   L001 y=  420.4 x=  113.8..463.7    PDF Redaction: Addendum for the
   L002 y=  391.4 x=  113.8..514.1    PDF Reference, sixth edition, version 1.7
   L003 y=   66.2 x=   70.0..150.2    November 2006
@@ -157,10 +157,10 @@
 === potato_out p1 [/redact/potato_out.pdf p0] ===
   L000 y=  676.8 x=   23.0..472.4    PAN    5
   L001 y=  692.1 x=  311.0..443.5    SOUPS,STARTERS & SNACKS
-  L002 y=  674.1 x=   36.1..67.5     PREPARATION
-  L003 y=  664.6 x=   38.3..56.6     25 mins
-  L004 y=  653.7 x=   36.0..62.2     COOKING
-  L005 y=  647.0 x=  147.4..463.5    Spanish potato omelette
+  L002 y=  674.1 x=   38.3..67.5     PREPARATION
+  L003 y=  664.6 x=   38.3..56.6     25mins
+  L004 y=  653.7 x=   38.3..62.2     COOKING
+  L005 y=  647.0 x=  147.4..457.2    Spanish potato omelette
   L006 y=  644.7 x=   38.3..56.6     40mins
 
 === java_embedded p1 - wide body over a narrow multi-lane list + sidebar [/selection/java_embedded.pdf p0] ===
@@ -196,31 +196,31 @@
   L029 y=  195.8 x=   33.0..68.0     • Chips
   L030 y=  185.0 x=   33.0..129.3    • Design / Debug Tools
   L031 y=  174.2 x=   33.0..97.9     • Networking /
-  L032 y=  163.4 x=   42.7..112.0    Communications
+  L032 y=  163.4 x=   45.0..112.0    Communications
   L033 y=  152.6 x=   33.0..89.3     • Processors
   L034 y=  135.7 x=   27.0..105.4    Software Products
   L035 y=  125.0 x=   33.0..147.4    • RTOS / Operating Sytems
   L036 y=  114.2 x=   33.0..75.1     • Applets
   L037 y=  103.4 x=   33.0..93.7     • Applications
-  L038 y=   92.6 x=   33.0..150.7    • Compilers / JIT Compilers
+  L038 y=   92.6 x=   33.0..150.4    • Compilers / JIT Compilers
   L039 y=  206.5 x=  163.5..276.1    Software Products (cont’d)
   L040 y=  195.8 x=  169.5..265.8    • Design / Debug Tools
   L041 y=  185.0 x=  169.5..231.7    • File Systems
   L042 y=  174.2 x=  169.5..282.6    • Graphics / User Interface
-  L043 y=  163.4 x=  179.0..216.7    Software
+  L043 y=  163.4 x=  181.5..216.7    Software
   L044 y=  152.6 x=  169.5..251.7    • JVM (Java Virtual
-  L045 y=  141.8 x=  179.2..217.5    Machine)
+  L045 y=  141.8 x=  181.5..217.5    Machine)
   L046 y=  131.0 x=  169.5..287.4    • Network / Communication
-  L047 y=  120.2 x=  179.2..220.4    Packages
-  L048 y=  109.4 x=  169.5..230.4    • Middleware
-  L049 y=  206.5 x=  306.5..345.0    Services
+  L047 y=  120.2 x=  181.5..220.4    Packages
+  L048 y=  109.4 x=  169.5..230.3    • Middleware
+  L049 y=  206.5 x=  309.0..345.0    Services
   L050 y=  195.8 x=  315.0..369.4    • Consulting
   L051 y=  185.0 x=  315.0..357.7    • Training
   L052 y=  174.2 x=  315.0..354.4    • Design
   L053 y=  163.4 x=  315.0..385.2    • Other Services
   L054 y=  677.0 x=  470.0..564.6    Java Embedded
   L055 y=  663.0 x=  465.1..569.5    Resource Catalog
-  L056 y=  649.0 x=  483.5..544.2    Highlights
+  L056 y=  649.0 x=  487.5..544.2    Highlights
   L057 y=  628.7 x=  447.8..556.0    ◆ Distributed directly to
   L058 y=  616.7 x=  459.8..579.4    10,000 direct requests and
   L059 y=  604.7 x=  459.8..573.0    qualiﬁed embedded Java
@@ -229,7 +229,7 @@
   L062 y=  559.7 x=  459.8..537.0    Events, including:
   L063 y=  538.7 x=  460.8..567.6    ➤ JavaOne Conference
   L064 y=  526.7 x=  472.8..567.2    (San Francisco: June
-  L065 y=  514.7 x=  467.5..497.2    2004)
+  L065 y=  514.7 x=  472.8..497.2    2004)
   L066 y=  493.7 x=  460.8..564.7    ➤ Embedded Software
   L067 y=  481.7 x=  472.8..586.0    Development Conference
   L068 y=  469.7 x=  472.8..578.2    (San Jose: August 2004)
@@ -241,14 +241,14 @@
   L074 y=  379.7 x=  472.8..557.7    (Munich: Nov 2004)
   L075 y=  358.7 x=  447.8..555.3    ◆ Available online 24/7
   L076 y=  346.7 x=  459.8..559.2    for 12 Months at www.
-  L077 y=  334.7 x=  459.8..551.0    extensionmedia .com
+  L077 y=  334.7 x=  459.8..551.0    extensionmedia.com
   L078 y=  313.7 x=  447.8..548.9    ◆ Early bird discounts
   L079 y=  301.7 x=  459.8..569.5    available through May 19
   L080 y=  280.7 x=  447.8..576.2    ◆ Contents include: product
   L081 y=  268.7 x=  459.8..553.8    data sheets, industry
   L082 y=  256.7 x=  459.8..584.7    analysis, application articles
   L083 y=  244.7 x=  459.8..581.9    & case studies, and display
-  L084 y=  232.7 x=  455.7..475.9    ads
+  L084 y=  232.7 x=  459.8..475.9    ads
   L085 y=  211.7 x=  447.8..562.3    ◆ Size: 8.375” x 10.875”
   L086 y=  190.7 x=  447.8..550.7    ◆ Off press: June 2004
   L087 y=  162.9 x=  464.6..570.8    Space Deadline
@@ -267,7 +267,7 @@
   L004 y=  686.1 x=   27.4..556.8    Each Additional Full Page Datasheet ❏ $1,060 x_____ (qty) ❏ 
   L005 y=  673.2 x=   27.4..556.8    ½ Page Datasheet ❏ $975 x_____ (qty) ❏ $595 x_____ (qty) ❏ $
   L006 y=  660.2 x=   27.4..556.8    Matrix Page (multiple products in chart) ❏ $1,900 x_____ (qt
-  L007 y=  644.0 x=  224.2..387.8    — Integrated Sponsorship Programs —
+  L007 y=  644.0 x=  224.2..392.3    — Integrated Sponsorship Programs —
   L008 y=  628.0 x=   77.3..246.5    DIAMOND SPONSORSHIP (VALUED AT $25,000)
   L009 y=  612.6 x=   28.4..283.1    Standard Rate ❏ $15,000 Discount Rate ❏ $8,950
   L010 y=  598.1 x=   28.4..281.9    • Logo in top position on Catalog Cover as the Diamond Spons
@@ -313,7 +313,7 @@
   L050 y=  330.1 x=   27.4..490.3    1-Page, Black and White ❏ $2,750 ❏ $1,750 ❏ $300
   L051 y=  317.2 x=   27.4..490.3    1/2 Page, Black and White ❏ $2,000 ❏ $1,250 ❏ $250
   L052 y=  296.9 x=   24.0..249.7    ❏ Please contact me about insert options
-  L053 y=  282.6 x=   24.0..181.8    Billing Information (All pricing USD. All pricing net .)
+  L053 y=  282.6 x=   24.0..181.8    Billing Information (All pricing USD. All pricing net.)
   L054 y=  260.5 x=   24.0..407.5    Company:Total Amount:
   L055 y=  238.8 x=   24.0..375.7    Name:Title:
   L056 y=  217.0 x=   24.0..376.5    Address:PO#:
@@ -341,7 +341,7 @@
   L008 y=  504.3 x=   45.8..124.1    your seatpost.
   L009 y=  478.5 x=   79.9..193.4    arbon tubing (i.e. han-
   L010 y=  464.5 x=   79.9..196.1    dlebars, seatpost, fork
-  L011 y=  440.9 x=   42.2..92.5     C
+  L011 y=  440.9 x=   42.2..91.2     C
   L012 y=  450.5 x=   79.9..196.2    steerer tubes, etc.) can
   L013 y=  436.5 x=   79.9..196.3    be quite easily cut using
   L014 y=  422.5 x=   46.0..196.2    a standard hacksaw. There are,
@@ -356,7 +356,7 @@
   L023 y=  296.5 x=   46.0..196.2    no shame in taking your bar to
   L024 y=  282.5 x=   46.0..196.3    a qualified bicycle mechanic.
   L025 y=  268.5 x=   46.0..196.2    (You might want to take these
-  L026 y=  254.5 x=   46.0..173.0    directions along with you. )
+  L026 y=  254.5 x=   46.0..173.0    directions along with you.)
   L027 y=  226.5 x=   46.0..76.8     STEP 1
   L028 y=  212.5 x=   46.0..196.3    You’ll need a sharp, fine tooth
   L029 y=  198.5 x=   46.0..193.4    blade (32 teeth per inch) appro-
@@ -376,7 +376,7 @@
   L043 y=  394.5 x=  205.4..355.6    same length of material from
   L044 y=  380.5 x=  205.4..355.6    both ends of the bar. (Unless
   L045 y=  366.5 x=  205.4..355.6    you like to lean to one side
-  L046 y=  352.5 x=  205.4..293.2    while your riding. )
+  L046 y=  352.5 x=  205.4..293.2    while your riding.)
   L047 y=  292.4 x=  215.5..350.1    “Double check your
   L048 y=  272.4 x=  216.6..348.9    measurements! It’s
   L049 y=  252.4 x=  221.9..343.6    easier to measure
@@ -428,7 +428,7 @@
   L031 y=  100.5 x=   46.0..196.3    wheel to the down tube or have
   L032 y=   86.5 x=   46.0..196.4    someone straddle the wheel to
   L033 y=   72.5 x=   46.0..178.4    steady the bar as you cut it.
-  L034 y=  687.3 x=  233.1..331.1    CUTTING CARBON
+  L034 y=  687.3 x=  233.1..331.0    CUTTING CARBON
   L035 y=  660.5 x=  205.5..236.3    STEP 7
   L036 y=  646.5 x=  205.5..355.9    Start cutting along your marked
   L037 y=  632.5 x=  205.5..355.9    line with slow, smooth, even
@@ -454,7 +454,7 @@
   L057 y=  352.5 x=  205.5..355.8    Clean off the dust using a damp
   L058 y=  343.2 x=  228.3..336.4    that an alloy is
   L059 y=  338.5 x=  205.5..351.3    cloth and discard immediately.
-  L060 y=  323.2 x=  247.6..313.0    superior. ”
+  L060 y=  323.2 x=  247.6..313.0    superior.”
   L061 y=  296.5 x=  205.5..314.7    Installation of bar ends
   L062 y=  282.5 x=  205.5..355.9    Be sure to follow manufacturer’s
   L063 y=  268.5 x=  205.5..355.8    recommendations concerning
@@ -470,7 +470,7 @@
   L073 y=  128.5 x=  205.5..355.9    do not have this extra material
   L074 y=  114.5 x=  205.5..355.8    and will break if you mount bar
   L075 y=  100.5 x=  205.5..230.0    ends.
-  L076 y=   65.0 x=  315.1..351.5    continued
+  L076 y=   65.0 x=  317.8..351.5    continued
   L077 y=  401.7 x=  369.5..406.2    STEP 7
   L078 y=  273.5 x=  369.5..406.2    STEP 8
   L079 y=  530.0 x=  369.5..406.2    STEP 6
