@@ -124,8 +124,13 @@ public class ImageReencodingRedactionTest {
         return samples;
     }
 
-    /** Redacts the left quarter of the page (user space x 10..50, y 10..90) and saves. */
+    /** Redacts the left quarter of the page (user space x 10..50, y 10..90) and saves; the filter is kept. */
     private static byte[] redactAndSave(byte[] pdf) throws Exception {
+        return redactAndSave(pdf, 0);
+    }
+
+    /** As {@link #redactAndSave(byte[])}, expecting {@code reEncoded} images to change filter. */
+    private static byte[] redactAndSave(byte[] pdf, int reEncoded) throws Exception {
         Document document = new Document();
         document.setByteArray(pdf, 0, pdf.length, "in.pdf");
         try {
@@ -134,7 +139,7 @@ public class ImageReencodingRedactionTest {
             page.addAnnotation(RedactionFixtures.redactionOver(document, new Rectangle(10, 10, 40, 80)));
             RedactionReport report = Redactor.redact(document, RedactionRequest.ofAnnotations());
             assertEquals(1, report.getImagesBurned(), report + " " + report.getWarnings());
-            assertEquals(0, report.getImagesReEncoded(), "the filter is kept");
+            assertEquals(reEncoded, report.getImagesReEncoded(), "images whose filter changed");
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             document.saveToOutputStream(out, WriteMode.FULL_UPDATE);
             return out.toByteArray();
@@ -249,5 +254,36 @@ public class ImageReencodingRedactionTest {
         assertSameRightOfTheBox(before, after, 2);
         assertEquals(0, after.getRGB(30, 50) & 0xFFFFFF, "the burned area is black");
         assertEquals(0, after.getRGB(31, 50) & 0xFFFFFF, "including where the mask left the page alone");
+    }
+
+    @DisplayName("a black-and-white JPEG 2000 scan written as Flate is counted as re-encoded (GH-712)")
+    @Test
+    public void bilevelJpxCountsAsReEncoded() throws Exception {
+        // a scanned page of "text": grey samples that are only ever black or white, kept that way by a lossless
+        // codestream, so the burned page is still black and white and goes to Flate
+        int width = 400;
+        int height = 200;
+        byte[] samples = new byte[width * height];
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                samples[y * width + x] = (byte) ((x / 3 + y / 5) % 2 == 0 ? 0 : 255);
+            }
+        }
+        byte[] codestream = Jpeg2000Encoder.encode(samples, width, height, 1,
+                new Jpeg2000Encoder.Options().lossless());
+        byte[] pdf = page(ascii("/Type /XObject /Subtype /Image /Width " + width + " /Height " + height
+                + " /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /JPXDecode"), codestream, Map.of());
+        byte[] saved = redactAndSave(pdf, 1);
+        Document document = new Document();
+        document.setByteArray(saved, 0, saved.length, "out.pdf");
+        try {
+            assertEquals("FlateDecode", String.valueOf(image(document, 5).getEntries().get(new Name("Filter"))),
+                    "the count says what was written");
+        } finally {
+            document.dispose();
+        }
+        BufferedImage after = render(saved);
+        assertSameRightOfTheBox(render(pdf), after, 0);
+        assertEquals(0, after.getRGB(30, 50) & 0xFFFFFF, "the burned area is black");
     }
 }

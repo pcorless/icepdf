@@ -272,6 +272,7 @@ public class LossyReencodingTest {
         }
         // lossless, so it decodes to exactly two values
         ImageStream stream = burned(stream(jpx(text, true), "JPXDecode", text));
+        assertTrue(ImageEncoderFactory.changesFilter(stream), "JPEG 2000 written as Flate changes filter (GH-712)");
         assertInstanceOf(PredictorEncoder.class, ImageEncoderFactory.createEncodedImage(stream));
     }
 }
