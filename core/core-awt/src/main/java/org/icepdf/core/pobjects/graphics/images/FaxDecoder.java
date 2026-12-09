@@ -72,6 +72,10 @@ public class FaxDecoder extends AbstractImageDecoder {
         int rows = imageParams.getInt(decodeParms, ROWS_KEY);
         if (columns <= 0) columns = imageParams.getWidth();
         if (rows <= 0) rows = imageParams.getHeight();
+        // GH-715: the raster is /Height rows, and some writers give a smaller /Rows (AutoCAD's pdfplot writes
+        // /Columns there) while the data holds every row.  Decoded at /Rows the buffer was too short for the
+        // raster and the image was dropped.  The decoder pads white past the end of its data.
+        rows = Math.max(rows, imageParams.getHeight());
 
         int size = rows * ((columns + 7) >> 3);
 
