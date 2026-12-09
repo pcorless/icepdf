@@ -40,20 +40,23 @@ import java.awt.geom.AffineTransform;
  * with them;</li>
  * <li>CCITT fax: a row at a time into per-block coverage ({@link ReducedFaxDecoder}), for a stencil mask
  * or a 1-bit grey image (GH-709);</li>
- * <li>JBIG2: the library's own subsampled read ({@link ReducedJbig2Decoder}), which still builds the 1-bit page
- * bitmap but converts it straight to the reduced size, for the same images (GH-709).</li>
+ * <li>JBIG2: the library decodes the 1-bit page bitmap, which is counted into coverage as CCITT is
+ * ({@link ReducedJbig2Decoder}), for the same images (GH-709).</li>
  * </ul>
  * Only images without masks are reduced, and only on a raster target: printing and export get the
  * full image.  {@value #ENABLED_PROPERTY} turns it off; {@value #THRESHOLD_PROPERTY} (MB, of the full
  * decode at four bytes a pixel) is the size an image must reach to be reduced.  A JPEG 2000 image
  * has its own, lower threshold, {@value #JPX_THRESHOLD_PROPERTY}: dropping resolution levels is
- * also much faster than a full decode, so it pays well below the size where memory matters.
+ * also much faster than a full decode, so it pays well below the size where memory matters.  CCITT and
+ * JBIG2 images have theirs too, {@value #BILEVEL_THRESHOLD_PROPERTY}: counting coverage is cheaper than
+ * the full decode and the downsampling after it, and a fax page at 200 dpi is under the general one.
  */
 public final class ReducedDecode {
 
     public static final String ENABLED_PROPERTY = "org.icepdf.core.images.reducedDecode";
     public static final String THRESHOLD_PROPERTY = "org.icepdf.core.images.reducedDecodeThreshold";
     public static final String JPX_THRESHOLD_PROPERTY = "org.icepdf.core.images.reducedDecodeJpxThreshold";
+    public static final String BILEVEL_THRESHOLD_PROPERTY = "org.icepdf.core.images.reducedDecodeBilevelThreshold";
 
     private static final Name SMASK_IN_DATA_KEY = new Name("SMaskInData");
 
@@ -77,7 +80,13 @@ public final class ReducedDecode {
         if (jpx && !isJpxReducible(imageStream)) {
             return false;
         }
+        boolean bilevel = ImageDecoderFactory.containsFilter(imageStream, ImageDecoderFactory.CCITTFAX_DECODE_FILTERS)
+                || ImageDecoderFactory.containsFilter(imageStream, ImageDecoderFactory.JBIG2_DECODE_FILTERS);
+        // GH-709: 4MB for bilevel images, measured over 254 documents with fax or JBIG2 images between 1MB and
+        // 16MB: drawn at 25% or 50%, half the render time and 15-19% less allocation than at 16MB, while going
+        // lower saved only a few percent more
         long threshold = (long) (jpx ? Defs.intProperty(JPX_THRESHOLD_PROPERTY, 4)
+                : bilevel ? Defs.intProperty(BILEVEL_THRESHOLD_PROPERTY, 4)
                 : Defs.intProperty(THRESHOLD_PROPERTY, 16)) << 20;
         if ((long) params.getWidth() * params.getHeight() * 4 < threshold) {
             return false;
@@ -87,8 +96,7 @@ public final class ReducedDecode {
                 || imageStream.getEntries().get(SMASK_IN_DATA_KEY) != null) {
             return false;
         }
-        if (ImageDecoderFactory.containsFilter(imageStream, ImageDecoderFactory.CCITTFAX_DECODE_FILTERS)
-                || ImageDecoderFactory.containsFilter(imageStream, ImageDecoderFactory.JBIG2_DECODE_FILTERS)) {
+        if (bilevel) {
             // a stencil mask too, as coverage (GH-709); the colour space, which may be a named resource, is
             // checked when it's decoded (decoderFor)
             return true;

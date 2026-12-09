@@ -58,6 +58,7 @@ class ReducedDecodeTest {
     @AfterEach
     void tearDown() {
         System.clearProperty(ReducedDecode.THRESHOLD_PROPERTY);
+        System.clearProperty(ReducedDecode.BILEVEL_THRESHOLD_PROPERTY);
         System.clearProperty(ReducedDecode.ENABLED_PROPERTY);
         documents.forEach(Document::dispose);
     }
@@ -172,6 +173,22 @@ class ReducedDecodeTest {
                 "3.1MB is under it");
     }
 
+    @DisplayName("CCITT and JBIG2 have a lower threshold, 4MB")
+    @Test
+    void bilevelCandidates() throws Exception {
+        byte[] data = new byte[16];
+        // 1100 x 1000 is 4.4MB decoded: under the general threshold, over the bilevel one
+        assertTrue(ReducedDecode.isCandidate(image(document(pdf(
+                "/Width 1100 /Height 1000 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode", data)))));
+        assertTrue(ReducedDecode.isCandidate(image(document(pdf(
+                "/Width 1100 /Height 1000 /ImageMask true /Filter /JBIG2Decode", data)))));
+        assertFalse(ReducedDecode.isCandidate(image(document(imagePdf("/DeviceGray", 1, 1, 1100, 1000, null, "")))),
+                "a Flate image that size is not");
+        assertFalse(ReducedDecode.isCandidate(image(document(pdf(
+                "/Width 900 /Height 900 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode", data)))),
+                "3.1MB is under it");
+    }
+
     @DisplayName("drawn small, the page keeps only a reduced image; drawn large, the full image replaces it")
     @Test
     void drawnSmallThenLarge() throws Exception {
@@ -225,7 +242,7 @@ class ReducedDecodeTest {
             + " by nearest neighbour, and, pooled, would be drawn at every zoom after")
     @Test
     void oversizedCcittIsNeverDecodedInFull() throws Exception {
-        System.setProperty(ReducedDecode.THRESHOLD_PROPERTY, "1");
+        System.setProperty(ReducedDecode.BILEVEL_THRESHOLD_PROPERTY, "1");
         // wide and short, so the zoom alone never asks for a reduction
         int width = AbstractImageDecoder.maxImageWidth + 10;
         int height = 40;
@@ -267,6 +284,7 @@ class ReducedDecodeTest {
 
     private void assertSamePage(byte[] pdf, double maxMean, int maxWorst) throws Exception {
         System.setProperty(ReducedDecode.THRESHOLD_PROPERTY, "1");
+        System.setProperty(ReducedDecode.BILEVEL_THRESHOLD_PROPERTY, "1");
         Document document = document(pdf);
         BufferedImage reduced = paint(document, 0.25f);
         assertNotNull(document.getCatalog().getLibrary().getImagePool().getReduced(IMAGE), "drawn reduced");
