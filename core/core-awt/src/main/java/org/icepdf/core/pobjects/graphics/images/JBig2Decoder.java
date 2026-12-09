@@ -22,6 +22,8 @@ import org.icepdf.core.pobjects.graphics.DeviceGray;
 import org.icepdf.core.pobjects.graphics.GraphicsState;
 
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReadParam;
+import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
@@ -90,8 +92,9 @@ public class JBig2Decoder extends AbstractImageDecoder {
                 logger.log(Level.FINE, "JBIG2 library class load failure", e);
             }
         } catch (IOException | InstantiationException | InvocationTargetException | NoSuchMethodException |
-                IllegalAccessException e) {
-            // the library is present but failed to decode this particular image.
+                IllegalAccessException | RuntimeException e) {
+            // the library is present but failed to decode this particular image; malformed data surfaces as
+            // unchecked exceptions too (index out of bounds and the like), now that the read isn't reflective
             logger.log(Level.WARNING, "Error decoding JBIG2 image with the Apache PDFBox JBIG2 library.", e);
         } finally {
             // dispose the stream
@@ -104,15 +107,50 @@ public class JBig2Decoder extends AbstractImageDecoder {
             }
         }
 
-        // apply decode (tmpImage is null when the optional JBIG2 library is
-        // absent or decoding failed, in which case there is nothing to decode)
-        if (tmpImage != null && imageStream.getColourSpace() instanceof DeviceGray) {
-            tmpImage = ImageUtility.applyGrayDecode(tmpImage, imageParams);
+        return finish(tmpImage, imageParams);
+    }
+
+    /**
+     * The read parameters to decode with; null, the default, reads the page at full size.
+     *
+     * @param reader the library's reader, which makes its own kind of parameters
+     */
+    protected ImageReadParam readParam(ImageReader reader) {
+        return null;
+    }
+
+    /**
+     * Reads the page.  {@code reader} has its input and any globals set, and its page is no larger than the image
+     * (see {@link #isPageSizeSane}).
+     *
+     * @param reader the library's reader
+     * @return the page as the library reads it, at full size unless {@link #readParam} asks otherwise
+     */
+    protected BufferedImage read(ImageReader reader) throws IOException {
+        return reader.read(0, readParam(reader));
+    }
+
+    /**
+     * Whether a page {@code pageWidth} x {@code pageHeight} may be decoded for an image {@code width} x
+     * {@code height}.  The page is the image, so its size is the PDF's /Width and /Height; a few header bytes
+     * can declare a far bigger one, and the library allocates its bitmap, up to 2 GB, before reading any data.
+     * Twice the image either way is allowed, for producers that pad.
+     */
+    static boolean isPageSizeSane(long pageWidth, long pageHeight, int width, int height) {
+        return pageWidth > 0 && pageHeight > 0
+                && pageWidth <= 2L * Math.max(width, 1) && pageHeight <= 2L * Math.max(height, 1);
+    }
+
+    /**
+     * Turns what the library read into the decoded image: for a grey image, applies the /Decode array to its
+     * 1-bit samples.  {@code image} is null when the optional library is absent or decoding failed.
+     */
+    protected BufferedImage finish(BufferedImage image, ImageParams imageParams) {
+        if (image != null && imageStream.getColourSpace() instanceof DeviceGray) {
+            image = ImageUtility.applyGrayDecode(image, imageParams);
         }
-
-        // apply the fill colour and alpha if masking is enabled.
-        return tmpImage;
-
+        // a stencil mask's fill colour and alpha are applied by the ImageStream
+        return image;
     }
 
     protected BufferedImage decodeJbig2(DictionaryEntries decodeParams, Stream globalsStream, ImageInputStream imageInputStream,
@@ -133,42 +171,41 @@ public class JBig2Decoder extends AbstractImageDecoder {
         arglist[0] = imageInputStream;
         Method setInput = jbig2ImageReaderClass.getMethod("setInput", partypes);
         setInput.invoke(jbig2Reader, arglist);
-        // apply decode params if any.
-        if (decodeParams != null) {
-            if (globalsStream != null) {
+        ImageReader reader = (ImageReader) jbig2Reader;
+        try {
+            // apply decode params if any.
+            if (decodeParams != null && globalsStream != null) {
                 byte[] globals = globalsStream.getDecodedStreamBytes(0);
                 if (globals != null && globals.length > 0) {
-                    partypes = new Class[1];
-                    partypes[0] = ImageInputStream.class;
-                    arglist = new Object[1];
-                    arglist[0] = ImageIO.createImageInputStream(new ByteArrayInputStream(globals));
-                    Method processGlobals =
-                            jbig2ImageReaderClass.getMethod("processGlobals", partypes);
-                    Object globalSegments = processGlobals.invoke(jbig2Reader, arglist);
-                    if (globalSegments != null) {
-                        // invoked encoder.setGlobalData(globals);
-                        partypes = new Class[1];
-                        partypes[0] = jbig2GlobalsClass;
-                        arglist = new Object[1];
-                        arglist[0] = globalSegments;
-                        // pass the segment data back into the decoder.
-                        Method setGlobalData =
-                                jbig2ImageReaderClass.getMethod("setGlobals", partypes);
-                        setGlobalData.invoke(jbig2Reader, arglist);
+                    try {
+                        Object globalSegments = jbig2ImageReaderClass.getMethod("processGlobals", ImageInputStream.class)
+                                .invoke(jbig2Reader, ImageIO.createImageInputStream(new ByteArrayInputStream(globals)));
+                        if (globalSegments != null) {
+                            // pass the segment data back into the decoder.
+                            jbig2ImageReaderClass.getMethod("setGlobals", jbig2GlobalsClass)
+                                    .invoke(jbig2Reader, globalSegments);
+                        }
+                    } catch (InvocationTargetException e) {
+                        // GH-709: /JBIG2Globals that aren't globals. One producer points it at the page's content
+                        // stream; jbig2-imageio 3.0.4 read such bytes as nothing, 3.0.5 rejects them ("Page 1
+                        // missing"). Decode without them: a page that needed them fails on its own.
+                        logger.log(Level.FINE, "Ignoring unreadable JBIG2Globals " + globalsStream.getPObjectReference(),
+                                e.getCause());
                     }
                 }
             }
+            ImageParams imageParams = imageStream.getImageParams();
+            int pageWidth = reader.getWidth(0);
+            int pageHeight = reader.getHeight(0);
+            if (!isPageSizeSane(pageWidth & 0xFFFFFFFFL, pageHeight & 0xFFFFFFFFL,
+                    imageParams.getWidth(), imageParams.getHeight())) {
+                throw new IOException("JBIG2 page " + (pageWidth & 0xFFFFFFFFL) + "x" + (pageHeight & 0xFFFFFFFFL)
+                        + " is far larger than its image, " + imageParams.getWidth() + "x" + imageParams.getHeight());
+            }
+            return read(reader);
+        } finally {
+            reader.dispose();
         }
-        partypes = new Class[1];
-        partypes[0] = int.class;
-        arglist = new Object[1];
-        arglist[0] = 0;
-        Method read = jbig2ImageReaderClass.getMethod("read", partypes);
-        BufferedImage tmpImage = (BufferedImage) read.invoke(jbig2Reader, arglist);
-        // call dispose on the reader
-        Method dispose = jbig2ImageReaderClass.getMethod("dispose");
-        dispose.invoke(jbig2Reader);
-        return tmpImage;
     }
 
     /**

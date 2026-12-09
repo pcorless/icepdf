@@ -561,6 +561,43 @@ public class CCITTFaxDecoder {
     // Element at which to start search in getNextChangingElement
     private int lastChangingElement = 0;
 
+    /**
+     * Takes each decoded row as it is finished, instead of the rows piling up in one buffer (GH-709).
+     */
+    public interface RowSink {
+        /**
+         * @param row the row's packed bits, one bit a pixel, most significant first, 1 for black; reused for the
+         *            next row once this returns
+         */
+        void row(byte[] row);
+    }
+
+    private RowSink rowSink;
+
+    /**
+     * Decodes a row at a time: the {@code buffer} handed to the decode methods then holds one row, not the whole
+     * image, and each finished row goes to {@code sink} before the buffer is cleared for the next.  The decoding
+     * itself reads the previous row from its changing elements, never from the buffer, so a row is all it needs.
+     *
+     * @param sink where rows go, or null to write every row into the buffer as usual
+     */
+    public void setRowSink(RowSink sink) {
+        this.rowSink = sink;
+    }
+
+    /**
+     * Ends a row: the offset of the next row in the buffer, or, with a {@link RowSink}, the row handed over and
+     * the one-row buffer cleared.
+     */
+    private int endLine(byte[] buffer, int lineOffset, int scanlineStride) {
+        if (rowSink == null) {
+            return lineOffset + scanlineStride;
+        }
+        rowSink.row(buffer);
+        Arrays.fill(buffer, 0, scanlineStride, (byte) 0);
+        return 0;
+    }
+
     private boolean fillBits = false;
 
     public CCITTFaxDecoder(int fillOrder, int w, int h) {
@@ -856,7 +893,7 @@ public class CCITTFaxDecoder {
         for (int i = 0; i < height; i++) {
             consumeEOL();
             decodeNextScanline(buffer, lineOffset, startX);
-            lineOffset += scanlineStride;
+            lineOffset = endLine(buffer, lineOffset, scanlineStride);
         }
     }
 
@@ -889,7 +926,7 @@ public class CCITTFaxDecoder {
         // Then the 1D encoded scanline data will occur, changing elements
         // array gets set.
         decodeNextScanline(buffer, lineOffset, startX);
-        lineOffset += scanlineStride;
+        lineOffset = endLine(buffer, lineOffset, scanlineStride);
 
         for (int lines = 1; lines < height; lines++) {
             // Every line must begin with an EOL followed by a bit which
@@ -993,7 +1030,7 @@ public class CCITTFaxDecoder {
                 decodeNextScanline(buffer, lineOffset, startX);
             }
 
-            lineOffset += scanlineStride;
+            lineOffset = endLine(buffer, lineOffset, scanlineStride);
         }
     }
 
@@ -1220,7 +1257,7 @@ public class CCITTFaxDecoder {
             // Number of changing elements in this scanline.
             changingElemSize = currIndex;
 
-            lineOffset += scanlineStride;
+            lineOffset = endLine(buffer, lineOffset, scanlineStride);
         }
     }
 

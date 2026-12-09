@@ -25,7 +25,7 @@
         <bouncy.version>1.86</bouncy.version>
         <twelve-monkey.version>3.15.3</twelve-monkey.version>
         <jpx-imageio.version>0.2.0</jpx-imageio.version>
-        <jbig2.version>3.0.4</jbig2.version>   <!-- 3.0.5 fails some embedded streams ("Page 1 missing", 10578.pdf) -->
+        <jbig2.version>3.0.5</jbig2.version>
         <font-box.version>3.0.8</font-box.version>
         <commons-logging.version>1.4.0</commons-logging.version>
         <junit.bom.version>5.14.4</junit.bom.version>
