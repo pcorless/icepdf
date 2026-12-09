@@ -132,9 +132,8 @@ public class JBig2Decoder extends AbstractImageDecoder {
 
     /**
      * Whether a page {@code pageWidth} x {@code pageHeight} may be decoded for an image {@code width} x
-     * {@code height}.  The page is the image, so its size is the PDF's /Width and /Height; a few header bytes
-     * can declare a far bigger one, and the library allocates its bitmap, up to 2 GB, before reading any data.
-     * Twice the image either way is allowed, for producers that pad.
+     * {@code height}.  The page is the image, so its size should be the PDF's /Width and /Height, and the page
+     * is bounded by it.  Twice the image either way is allowed, for producers that pad.
      */
     static boolean isPageSizeSane(long pageWidth, long pageHeight, int width, int height) {
         return pageWidth > 0 && pageHeight > 0
