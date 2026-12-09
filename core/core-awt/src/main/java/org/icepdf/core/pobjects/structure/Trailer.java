@@ -21,6 +21,8 @@ import org.icepdf.core.util.ByteBufferUtil;
 
 import java.nio.ByteBuffer;
 
+import static org.icepdf.core.util.parser.object.Parser.START_XREF_MARKER;
+
 /**
  * The trailer of a PDF file enables a conforming reader to quickly find the cross-reference table and certain special
  * objects. Conforming readers should read a PDF file from its end. The last line of the file shall contain only the
@@ -45,9 +47,6 @@ public class Trailer {
     //                                                      %   %   E   O   F
     private static final byte[] PDF_EOF_MARKER = new byte[]{37, 37, 69, 79, 70};
     private static final byte[] PDF_EOF_MARKER_MAILFORMED = new byte[]{37, 69, 79, 70};
-
-    //                                                              s    t    a   r    t    x    r    e    f
-    private static final byte[] PDF_START_XREF_MARKER = new byte[]{115, 116, 97, 114, 116, 120, 114, 101, 102};
 
     private boolean usingCrossReferenceStreams;
     private boolean usingCrossReferenceHybridStream;
@@ -82,7 +81,7 @@ public class Trailer {
             offsetEnd = ByteBufferUtil.findReverseString(footerBuffer, footerBuffer.limit(), PDF_EOF_MARKER_MAILFORMED);
         }
         int offsetStart = ByteBufferUtil.findReverseString(footerBuffer, offsetEnd,
-                PDF_START_XREF_MARKER) + PDF_START_XREF_MARKER.length;
+                START_XREF_MARKER) + START_XREF_MARKER.length;
         int length = offsetEnd - offsetStart;
         if (length <= 0) {
             throw new CrossReferenceStateException();
