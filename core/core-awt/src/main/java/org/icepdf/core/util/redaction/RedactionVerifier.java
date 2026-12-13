@@ -253,9 +253,11 @@ public class RedactionVerifier {
     }
 
     /**
-     * Every object stream of the written document, decompressed. The objects a scan of the raw file
-     * is there for - metadata, an annotation's strings, names - are compressed when the writer packs
-     * them into object streams, and the raw scan can't see them there.
+     * Every object stream of the written document, decompressed, without its index. The objects a
+     * scan of the raw file is there for - metadata, an annotation's strings, names - are compressed
+     * when the writer packs them into object streams, and the raw scan can't see them there. The
+     * index before {@code /First} is pairs of object numbers and offsets: structure, not content, and
+     * a numeric term ("8049") would otherwise be found there whenever an offset happened to equal it.
      */
     private static String allObjectStreams(byte[] pdf, List<UnverifiableRegion> regions) throws Exception {
         Document document = new Document();
@@ -275,8 +277,7 @@ public class RedactionVerifier {
             for (Reference reference : objectStreams) {
                 Object stream = document.getCatalog().getLibrary().getObject(reference);
                 if (stream instanceof Stream) {
-                    objects.append(new String(((Stream) stream).getDecodedStreamBytes(),
-                            StandardCharsets.ISO_8859_1));
+                    objects.append(objectsOf((Stream) stream)).append('\n');
                 } else {
                     regions.add(new UnverifiableRegion(UnverifiableRegion.Reason.STREAM_NOT_PARSED,
                             "Object stream " + reference + " could not be read"));
@@ -286,6 +287,14 @@ public class RedactionVerifier {
         } finally {
             document.dispose();
         }
+    }
+
+    /** An object stream's decoded objects, from {@code /First} on; all of it if /First is missing or out of range. */
+    static String objectsOf(Stream stream) {
+        String decoded = new String(stream.getDecodedStreamBytes(), StandardCharsets.ISO_8859_1);
+        Object first = stream.getEntries().get(ObjectStream.FIRST_KEY);
+        int from = first instanceof Number ? ((Number) first).intValue() : 0;
+        return from > 0 && from <= decoded.length() ? decoded.substring(from) : decoded;
     }
 
     /**

@@ -230,6 +230,84 @@ public class RedactionVerificationTest {
         assertTrue(report.getRawByteMatchesAfter() > 0, report.toJson());
     }
 
+    /**
+     * An object stream starts with an index: pairs of object numbers and offsets. A numeric term (an
+     * account's last digits, "8049") equal to one of those offsets isn't in the document, but it was
+     * counted as a leak, so verification failed or passed depending on how big the objects were.
+     */
+    @DisplayName("a number term equal to an offset in an object stream's index is not a leak")
+    @Test
+    public void numberInObjectStreamIndexIsNotALeak() throws Exception {
+        Document document = open("positionless_text.pdf");
+        byte[] written;
+        try {
+            annotate(document, "bravo");
+            Redactor.configure(document, RedactionRequest.ofAnnotationsAndTerms(terms("bravo")));
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            document.saveToOutputStream(out, WriteMode.FULL_UPDATE);
+            written = out.toByteArray();
+        } finally {
+            document.dispose();
+        }
+
+        // an offset from an index that appears nowhere else in the file as a number of its own
+        String raw = new String(written, java.nio.charset.StandardCharsets.ISO_8859_1);
+        java.util.regex.Matcher dict = java.util.regex.Pattern
+                .compile("<<(/Type /ObjStm[^>]*)>>\\s*stream\\r?\\n").matcher(raw);
+        List<String> offsets = new ArrayList<>();
+        StringBuilder everythingElse = new StringBuilder(raw);
+        while (dict.find()) {
+            int first = Integer.parseInt(entry(dict.group(1), "First"));
+            int length = Integer.parseInt(entry(dict.group(1), "Length"));
+            String decoded = inflate(written, dict.end(), length);
+            String[] index = decoded.substring(0, first).trim().split("\\s+");
+            for (int i = 1; i < index.length; i += 2) {
+                offsets.add(index[i]);
+            }
+            everythingElse.append('\n').append(decoded.substring(first));
+        }
+        String term = offsets.stream().filter(o -> o.length() >= 3)
+                .filter(o -> RedactionVerifier.countInSyntax(everythingElse.toString(), o) == 0)
+                .findFirst().orElse(null);
+        assertNotNull(term, "the fixture should have an index offset found nowhere else: " + offsets);
+
+        java.nio.file.Path file = java.nio.file.Files.createTempFile("objstm-index", ".pdf");
+        Document original = open("positionless_text.pdf");
+        try {
+            java.nio.file.Files.write(file, written);
+            RedactionReport report = new RedactionReport();
+            RedactionVerifier.verify(file, original, RedactionRequest.ofTerms(terms(term)), report);
+            assertEquals(0, report.getRawByteMatchesAfter(), "offset " + term + " counted: " + report.toJson());
+            assertNotEquals(RedactionConfidence.FAILED, report.getConfidence(), report.toJson());
+        } finally {
+            original.dispose();
+            java.nio.file.Files.deleteIfExists(file);
+        }
+    }
+
+    private static String entry(String dictionary, String key) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("/" + key + " (\\d+)").matcher(dictionary);
+        assertTrue(m.find(), key + " in " + dictionary);
+        return m.group(1);
+    }
+
+    private static String inflate(byte[] data, int offset, int length) throws Exception {
+        java.util.zip.Inflater inflater = new java.util.zip.Inflater();
+        try {
+            inflater.setInput(data, offset, length);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            while (!inflater.finished()) {
+                int count = inflater.inflate(buffer);
+                if (count == 0 && inflater.needsInput()) break;
+                out.write(buffer, 0, count);
+            }
+            return out.toString(java.nio.charset.StandardCharsets.ISO_8859_1);
+        } finally {
+            inflater.end();
+        }
+    }
+
     private Document open(String fixture) throws Exception {
         Document document = new Document();
         document.setFile(Paths.get("src/test/resources/redaction/" + fixture).toString());
