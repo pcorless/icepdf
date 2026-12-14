@@ -475,19 +475,57 @@ public class RedactionVerifier {
      * any drawing ("1949" in {@code 787.05 444.19495 l}) and in the cross-reference table, and every
      * redaction of a number fails. Only a bare token is passed over - delimited by white space or
      * syntax - so a number inside a string, {@code (19495)}, still counts.
+     * <p>
+     * The same goes for a name token: "Lan" is in {@code /Lang} and "ines" in {@code /UseOutlines},
+     * which every Chrome-written file has. A match that is part of a longer word of the name is
+     * passed over; one that is a whole word of it still counts, as a name can carry a document's
+     * own words (a named destination, an appearance state, a field's export value): "John" in
+     * {@code /JohnSmith}, or the name {@code /Lan} itself. A word ends where a letter meets a
+     * non-letter, or a lower-case letter an upper-case one. Strings are searched as objects by
+     * {@link #countInObjects}, so a string that only looks like a name here is still counted there.
      */
     static int countInSyntax(String haystack, String needle) {
         if (haystack == null || needle == null || needle.isEmpty()) {
             return 0;
         }
         boolean numeric = needle.chars().allMatch(RedactionVerifier::isNumberChar);
+        boolean nameable = needle.chars().allMatch(RedactionVerifier::isRegularChar);
         int count = 0;
         for (int i = haystack.indexOf(needle); i >= 0; i = haystack.indexOf(needle, i + needle.length())) {
-            if (!numeric || !insideNumberToken(haystack, i, i + needle.length())) {
-                count++;
+            int end = i + needle.length();
+            if (numeric && insideNumberToken(haystack, i, end)) {
+                continue;
             }
+            if (nameable && insideNameWord(haystack, i, end)) {
+                continue;
+            }
+            count++;
         }
         return count;
+    }
+
+    /** True when [start, end) is in a name token and is part of a longer word of it. */
+    private static boolean insideNameWord(String s, int start, int end) {
+        int from = start;
+        while (from > 0 && isRegularChar(s.charAt(from - 1))) from--;
+        if (from == 0 || s.charAt(from - 1) != '/') {
+            return false; // not a name
+        }
+        boolean wordStart = from == start || isWordBreak(s.charAt(start - 1), s.charAt(start));
+        boolean wordEnd = end == s.length() || !isRegularChar(s.charAt(end))
+                || isWordBreak(s.charAt(end - 1), s.charAt(end));
+        return !(wordStart && wordEnd);
+    }
+
+    // between two characters of a name: a letter next to a non-letter, or camel case (lower then upper)
+    private static boolean isWordBreak(char before, char after) {
+        return Character.isLetter(before) != Character.isLetter(after)
+                || Character.isLowerCase(before) && Character.isUpperCase(after);
+    }
+
+    // a character a name token can hold: anything but white space and the delimiters
+    private static boolean isRegularChar(int c) {
+        return c > ' ' && c < 0x7f && "()<>[]{}/%".indexOf(c) < 0;
     }
 
     /** True when [start, end) is part of a longer number token, delimited by white space or syntax. */
