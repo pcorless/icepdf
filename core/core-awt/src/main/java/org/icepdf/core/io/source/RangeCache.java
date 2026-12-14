@@ -438,6 +438,15 @@ public final class RangeCache {
      * as usual later.
      */
     public void prefetchRanges(List<int[]> ranges) {
+        prefetchRanges(ranges, 0);
+    }
+
+    /**
+     * As {@link #prefetchRanges(List)}, with ranges up to {@code mergeGap} bytes apart sharing a request too:
+     * for ranges known to be wanted together, a page's shared objects say, where the bytes between them cost
+     * less than a round trip of their own.
+     */
+    public void prefetchRanges(List<int[]> ranges, int mergeGap) {
         if (complete || ranges.isEmpty()) {
             return;
         }
@@ -453,7 +462,7 @@ public final class RangeCache {
         List<int[]> windows = new ArrayList<>();
         for (int[] range : sorted) {
             int[] previous = windows.isEmpty() ? null : windows.get(windows.size() - 1);
-            if (previous != null && range[0] <= previous[1] + MERGE_GAP * blockSize) {
+            if (previous != null && range[0] <= previous[1] + Math.max(MERGE_GAP * blockSize, mergeGap)) {
                 previous[1] = Math.max(previous[1], range[1]);
             } else {
                 windows.add(range);

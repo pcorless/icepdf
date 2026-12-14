@@ -49,10 +49,12 @@ public final class HintTables {
     private final long[] groupLengths;
     private final int[] groupObjectCounts;
     private final int[] groupFirstObjects;
+    private final int[] pageFirstObjects;
 
     private HintTables(long[] pageStarts, long[] pageLengths, int[] pageObjectCounts, int[][] pageSharedGroups,
                        long[] contentOffsets, long[] contentLengths, int firstSharedObject, int sharedFirstPage,
-                       long[] groupStarts, long[] groupLengths, int[] groupObjectCounts, int[] groupFirstObjects) {
+                       long[] groupStarts, long[] groupLengths, int[] groupObjectCounts, int[] groupFirstObjects,
+                       int[] pageFirstObjects) {
         this.pageStarts = pageStarts;
         this.pageLengths = pageLengths;
         this.pageObjectCounts = pageObjectCounts;
@@ -65,6 +67,7 @@ public final class HintTables {
         this.groupLengths = groupLengths;
         this.groupObjectCounts = groupObjectCounts;
         this.groupFirstObjects = groupFirstObjects;
+        this.pageFirstObjects = pageFirstObjects;
     }
 
     /**
@@ -85,7 +88,11 @@ public final class HintTables {
             return null;
         }
         try {
-            return read(hints, sharedOffset, pages, h[0], h[1], fileLength, objectOffset);
+            HintTables tables = read(hints, sharedOffset, pages, h[0], h[1], fileLength, objectOffset);
+            if (tables != null) {
+                tables.pageFirstObjects[0] = parameters.getFirstPageObject();
+            }
+            return tables;
         } catch (IndexOutOfBoundsException | IllegalStateException e) {
             return null; // ran off the end of the stream, or a field out of range
         }
@@ -225,9 +232,15 @@ public final class HintTables {
         // a group of the first page's is numbered with that page's objects, not the section's
         Arrays.fill(groupFirstObjects, 0, sharedFirstPage, -1);
 
+        int[] pageFirstObjects = new int[pages];
+        long first = 1;
+        for (int i = 1; i < pages; i++) {
+            pageFirstObjects[i] = first <= Integer.MAX_VALUE ? (int) first : -1;
+            first += objectCounts[i];
+        }
         HintTables tables = new HintTables(pageStarts, lengths, objectCounts, shared, contentOffsets,
                 contentLengths, firstSharedObject, sharedFirstPage, groupStarts, groupLengths, groupObjects,
-                groupFirstObjects);
+                groupFirstObjects, pageFirstObjects);
         return tables.holdsTogether(fileLength) ? tables : null;
     }
 
@@ -361,6 +374,15 @@ public final class HintTables {
 
     public int getGroupObjectCount(int group) {
         return groupObjectCounts[group];
+    }
+
+    /**
+     * @return the object number of page {@code page}'s first object: for the first page, its page object
+     * ({@code /O}), which needn't be the first in its section; for the rest, numbered from 1 in page order
+     * (Annex F.3)
+     */
+    public int getPageFirstObject(int page) {
+        return pageFirstObjects[page];
     }
 
     /** @return the object number of shared group {@code group}'s first object, or -1 for a first page's group */

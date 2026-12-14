@@ -131,6 +131,14 @@ public final class DocumentSource {
      * {@link RangeCache#prefetchRanges}.
      */
     public void prefetchRanges(List<int[]> ranges) {
+        prefetchRanges(ranges, 0);
+    }
+
+    /**
+     * As {@link #prefetchRanges(List)}, with ranges up to {@code mergeGap} bytes apart sharing a request; see
+     * {@link RangeCache#prefetchRanges(List, int)}.
+     */
+    public void prefetchRanges(List<int[]> ranges, int mergeGap) {
         RangeCache cache = rangeCache;
         if (cache != null && !cache.isComplete()) {
             List<int[]> shifted = new ArrayList<>(ranges.size());
@@ -138,7 +146,7 @@ public final class DocumentSource {
                 shifted.add(new int[]{(int) Math.min(Integer.MAX_VALUE, base + range[0]),
                         (int) Math.min(Integer.MAX_VALUE, (long) base + range[1])});
             }
-            cache.prefetchRanges(shifted);
+            cache.prefetchRanges(shifted, mergeGap);
         }
     }
 
