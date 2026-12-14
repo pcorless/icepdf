@@ -377,4 +377,24 @@ public class RedactionVerificationTest {
         assertEquals(1, RedactionVerifier.countInSyntax("12 1949 Td", "1949"), "the term as a whole token");
         assertEquals(2, RedactionVerifier.countInSyntax("(bravo) 12.5 (bravo)", "bravo"), "words are unaffected");
     }
+
+    /**
+     * GH-717: a short term inside a PDF name is PDF syntax, not document text. Chrome writes
+     * {@code /Lang} and {@code /PageMode /UseOutlines} into every file, so "Lan" and "ines" failed
+     * every redaction though nothing was left.
+     */
+    @DisplayName("a term inside a longer word of a name token is not a leak; a whole word of a name is")
+    @Test
+    public void nameTokensAreNotLeaks() {
+        assertEquals(0, RedactionVerifier.countInSyntax("<< /Lang (en-US) >>", "Lan"), "the catalog's /Lang");
+        assertEquals(0, RedactionVerifier.countInSyntax("/PageMode /UseOutlines", "ines"), "a page mode");
+        assertEquals(0, RedactionVerifier.countInSyntax("/BaseFont /ABCDEF+Arial", "BCD"), "a subset tag");
+        assertEquals(0, RedactionVerifier.countInSyntax("/Type/Catalog/Lang(en)", "Lan"), "no white space");
+        assertEquals(1, RedactionVerifier.countInSyntax("/AS /Lan", "Lan"), "the whole name");
+        assertEquals(1, RedactionVerifier.countInSyntax("/D /JohnSmith", "John"), "a camel-case word of a name");
+        assertEquals(1, RedactionVerifier.countInSyntax("/D /Dest_John_2", "John"), "a delimited word of a name");
+        assertEquals(1, RedactionVerifier.countInSyntax("/D /JohnSmith", "JohnSmith"), "a name equal to the term");
+        assertEquals(1, RedactionVerifier.countInSyntax("BT (Lang) Tj ET", "Lan"), "a string is not a name");
+        assertEquals(1, RedactionVerifier.countInSyntax("/Lang (Lan)", "Lan"), "the term in a string beside one");
+    }
 }
