@@ -91,7 +91,9 @@ class NetworkTabTest {
 
     private void serve(HttpExchange exchange) throws IOException {
         String range = exchange.getRequestHeaders().getFirst("Range");
-        if (range != null && !range.startsWith("bytes=0-") && busyLeft.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+        // the tail asked for on opening (bytes=-n) is best effort and not retried, so it isn't kept busy
+        if (range != null && !range.startsWith("bytes=0-") && !range.startsWith("bytes=-")
+                && busyLeft.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
             exchange.getResponseHeaders().add("Retry-After", "0");
             exchange.sendResponseHeaders(503, -1);
             exchange.close();
@@ -100,8 +102,11 @@ class NetworkTabTest {
         try (OutputStream out = exchange.getResponseBody()) {
             if (range != null && range.startsWith("bytes=")) {
                 String[] bounds = range.substring(6).split("-");
-                int start = Integer.parseInt(bounds[0]);
-                int end = Math.min(served.length - 1, Integer.parseInt(bounds[1]));
+                // a suffix range, bytes=-n, is the tail asked for on opening
+                int start = bounds[0].isEmpty() ? Math.max(0, served.length - Integer.parseInt(bounds[1]))
+                        : Integer.parseInt(bounds[0]);
+                int end = bounds[0].isEmpty() ? served.length - 1
+                        : Math.min(served.length - 1, Integer.parseInt(bounds[1]));
                 exchange.getResponseHeaders().add("Content-Range", "bytes " + start + "-" + end + "/" + served.length);
                 exchange.sendResponseHeaders(206, end - start + 1);
                 out.write(served, start, end - start + 1);

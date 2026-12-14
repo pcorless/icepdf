@@ -29,6 +29,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Random;
@@ -388,6 +389,30 @@ public class RangeCacheTest {
             fail(e);
         } finally {
             pool.shutdown();
+        }
+    }
+
+    /** GH-723: the tail fetched on opening starts anywhere; only the blocks it covers whole are kept. */
+    @Test
+    public void aSeededTailKeepsTheWholeBlocksItCovers() throws IOException {
+        byte[] data = randomBytes(10_000);
+        ArrayFetcher fetcher = new ArrayFetcher(data, 1024);
+        RangeCache cache = cache(fetcher, 4);
+        try {
+            int from = 5500; // inside block 5; blocks 6 to 9 (the last, short one) are whole
+            byte[] tail = Arrays.copyOfRange(data, from, data.length);
+            long now = System.nanoTime();
+            cache.seed(from, tail, now, now, 206);
+            cache.ensure(6144, data.length - 6144);
+            assertEquals(0, fetcher.requests.get(), "the whole blocks were seeded");
+            assertSame(data, cache.getBuffer(), 6144, data.length);
+            cache.ensure(from, 100);
+            assertEquals(1, fetcher.requests.get(), "the block the tail starts in wasn't whole");
+            assertSame(data, cache.getBuffer(), from, data.length);
+            assertEquals(2, cache.stats().getRequestCount(), "the seed is logged as a request");
+            assertEquals(from, cache.stats().getRecentRequests().get(0).getFrom());
+        } finally {
+            cache.close();
         }
     }
 

@@ -59,6 +59,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -379,9 +382,13 @@ public class Document {
             return;
         }
         long sent = System.nanoTime();
+        // the end of the file is read next (startxref, the trailer, the cross-reference, see setRangeCache): ask
+        // for it now too, rather than once the first chunk is in
+        CompletableFuture<TailFetch> tail = fetchTail(client, uri, options, link);
         HttpRangeFetcher.Opened opened = HttpRangeFetcher.open(client, uri, options.getHeaders(),
                 options.getRequestTimeout(), options.getChunkSize());
         if (opened.getWholeDocument() != null) {
+            tail.cancel(false);
             byte[] whole = opened.getWholeDocument();
             if (link != null) {
                 link.transfer(whole.length);
@@ -396,7 +403,61 @@ public class Document {
         RangeCache cache = new RangeCache(fetcher, options.getChunkSize(), options.getBlockSize(),
                 options.getProbeSize(), options.getMaxConcurrentRequests());
         cache.seed(opened.getFirstChunk(), sent, System.nanoTime(), 206);
+        TailFetch fetched = joinTail(tail);
+        if (fetched != null && !cache.isComplete() && fetched.tail.getTotal() == cache.length()) {
+            cache.seed(fetched.tail.getFrom(), fetched.tail.getBytes(), fetched.startNanos, fetched.endNanos, 206);
+        }
         setRangeCache(cache, url.toString());
+    }
+
+    /** A tail fetched by {@link #fetchTail}, and when. */
+    private static final class TailFetch {
+        final HttpRangeFetcher.Tail tail;
+        final long startNanos;
+        final long endNanos;
+
+        TailFetch(HttpRangeFetcher.Tail tail, long startNanos, long endNanos) {
+            this.tail = tail;
+            this.startNanos = startNanos;
+            this.endNanos = endNanos;
+        }
+    }
+
+    /**
+     * Sends {@link HttpRangeFetcher#fetchTail} on a thread of its own, to be answered while the first chunk is.
+     */
+    private static CompletableFuture<TailFetch> fetchTail(HttpClient client, URI uri, UrlLoadOptions options,
+                                                          ThrottledLink link) {
+        return CompletableFuture.supplyAsync(() -> {
+            long start = System.nanoTime();
+            // a block more than setRangeCache reads, so the block its range starts in is whole too
+            HttpRangeFetcher.Tail tail = HttpRangeFetcher.fetchTail(client, uri, options.getHeaders(),
+                    options.getRequestTimeout(), TAIL_FETCH + options.getBlockSize());
+            if (tail == null) {
+                return null;
+            }
+            if (link != null) {
+                link.transfer(tail.getBytes().length);
+            }
+            return new TailFetch(tail, start, System.nanoTime());
+        }, task -> {
+            Thread thread = new Thread(task, "icepdf-url-tail");
+            thread.setDaemon(true);
+            thread.start();
+        });
+    }
+
+    /**
+     * @return the tail, or null when it failed: it's only a head start, the parser fetches what it needs anyway
+     */
+    private static TailFetch joinTail(CompletableFuture<TailFetch> tail) {
+        try {
+            // join() doesn't heed interrupts: like every network wait here, see Uninterruptibly
+            return tail.join();
+        } catch (CompletionException | CancellationException e) {
+            logger.log(Level.FINE, "Tail of the document not fetched ahead", e);
+            return null;
+        }
     }
 
     /**

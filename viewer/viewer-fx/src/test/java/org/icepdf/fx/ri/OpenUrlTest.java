@@ -103,8 +103,11 @@ class OpenUrlTest {
                     }
                 }
                 String[] bounds = range.substring(6).split("-");
-                int start = Integer.parseInt(bounds[0]);
-                int end = Math.min(served.length - 1, Integer.parseInt(bounds[1]));
+                // a suffix range, bytes=-n, is the tail asked for on opening
+                int start = bounds[0].isEmpty() ? Math.max(0, served.length - Integer.parseInt(bounds[1]))
+                        : Integer.parseInt(bounds[0]);
+                int end = bounds[0].isEmpty() ? served.length - 1
+                        : Math.min(served.length - 1, Integer.parseInt(bounds[1]));
                 exchange.getResponseHeaders().add("Content-Range", "bytes " + start + "-" + end + "/" + served.length);
                 exchange.sendResponseHeaders(206, end - start + 1);
                 out.write(served, start, end - start + 1);

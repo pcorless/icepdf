@@ -40,6 +40,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -69,6 +70,11 @@ public class RangeLoadingTest {
     // range requests reaching this offset still to fail with a 500, not retried
     private volatile long failAt = -1;
     private final AtomicInteger failuresLeft = new AtomicInteger();
+    // a pause before each answer, so requests sent together are out together
+    private volatile long delayMillis;
+    // suffix ranges (bytes=-n) answered 500
+    private volatile boolean failSuffix;
+    private final List<String> ranges = new CopyOnWriteArrayList<>();
 
     @BeforeEach
     void start() throws IOException {
@@ -105,8 +111,23 @@ public class RangeLoadingTest {
         String range = exchange.getRequestHeaders().getFirst("Range");
         if (range != null) {
             rangeRequests.incrementAndGet();
+            ranges.add(range);
         }
-        if (range != null && !range.startsWith("bytes=0-") && busyLeft.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+        if (delayMillis > 0) {
+            try {
+                Thread.sleep(delayMillis);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        if (failSuffix && range != null && range.startsWith("bytes=-")) {
+            exchange.sendResponseHeaders(500, -1);
+            exchange.close();
+            return;
+        }
+        // the tail asked for on opening (bytes=-n) is best effort and not retried, so it isn't kept busy
+        if (range != null && !range.startsWith("bytes=0-") && !range.startsWith("bytes=-")
+                && busyLeft.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
             exchange.getResponseHeaders().add("Retry-After", "0");
             exchange.sendResponseHeaders(503, -1);
             exchange.close();
@@ -130,9 +151,9 @@ public class RangeLoadingTest {
                 out.write(zipped.toByteArray());
                 bytesServed.addAndGet(zipped.size());
             } else if (mode == Mode.RANGES && range != null && range.startsWith("bytes=")) {
-                String[] bounds = range.substring(6).split("-");
-                int start = Integer.parseInt(bounds[0]);
-                int end = Math.min(data.length - 1, Integer.parseInt(bounds[1]));
+                long[] bounds = bounds(range, data.length);
+                int start = (int) bounds[0];
+                int end = (int) bounds[1];
                 exchange.getResponseHeaders().add("Content-Range", "bytes " + start + "-" + end + "/" + data.length);
                 exchange.sendResponseHeaders(206, end - start + 1);
                 out.write(data, start, end - start + 1);
@@ -145,9 +166,21 @@ public class RangeLoadingTest {
         }
     }
 
-    private static boolean covers(String range, long offset) {
-        String[] bounds = range.substring(6).split("-");
-        return Long.parseLong(bounds[0]) <= offset && offset <= Long.parseLong(bounds[1]);
+    private boolean covers(String range, long offset) {
+        long[] bounds = bounds(range, served.length);
+        return bounds[0] <= offset && offset <= bounds[1];
+    }
+
+    /** First and last byte of {@code bytes=a-b}, {@code bytes=a-} or a suffix {@code bytes=-n}, clipped. */
+    private static long[] bounds(String range, long length) {
+        String spec = range.substring(6);
+        int dash = spec.indexOf('-');
+        if (dash == 0) {
+            return new long[]{Math.max(0, length - Long.parseLong(spec.substring(1))), length - 1};
+        }
+        long start = Long.parseLong(spec.substring(0, dash));
+        long end = dash == spec.length() - 1 ? length - 1 : Long.parseLong(spec.substring(dash + 1));
+        return new long[]{start, Math.min(length - 1, end)};
     }
 
     private URL url() throws IOException {
@@ -348,7 +381,60 @@ public class RangeLoadingTest {
     public void aServerWithoutRangesSendsTheWholeDocument() throws Exception {
         mode = Mode.NO_RANGES;
         assertRendersAsLocal(resource("/updater/R&D-05-Carbon.pdf"), chunks(4 * 1024), 2);
-        assertEquals(1, requests.get(), "the first answer was the document");
+        // the tail, asked for alongside, is refused as soon as its answer turns out to be the document too
+        assertTrue(requests.get() <= 2, "the first answer was the document, " + requests.get() + " requests");
+    }
+
+    /**
+     * GH-723: the end of the file, which the parser reads next, is asked for alongside the first chunk rather
+     * than after it, saving a round trip on every document.
+     */
+    @Test
+    public void theTailIsAskedForAlongsideTheFirstChunk() throws Exception {
+        byte[] bytes = resource("/updater/DSCP73_om_en.pdf");
+        served = bytes;
+        delayMillis = 300;
+        Document local = local(bytes);
+        Document remote = remote(UrlLoadOptions.defaults());
+        try {
+            assertEquals("bytes=0-65535", ranges.stream().filter(r -> r.startsWith("bytes=0-")).findFirst()
+                    .orElse(null), "the first chunk: " + ranges);
+            assertTrue(ranges.stream().anyMatch(r -> r.startsWith("bytes=-")), "a suffix range: " + ranges);
+            assertEquals(2, peak.get(), "the two were out at once");
+            // the end of the file the parser reads on opening came with the suffix range, not after the first chunk
+            long tailStart = bytes.length - 64 * 1024;
+            assertTrue(ranges.stream().filter(r -> !r.startsWith("bytes=-"))
+                            .allMatch(r -> bounds(r, bytes.length)[1] < tailStart),
+                    "nothing in the last 64 KB asked for again: " + ranges);
+            List<FetchStats.Request> log = remote.getFetchStats().getRecentRequests();
+            assertTrue(log.subList(0, 2).stream()
+                    .allMatch(r -> r.getInitiator() == FetchStats.Initiator.OPEN && r.getStatus() == 206), "" + log);
+            assertEquals(bytes.length, log.get(1).getFrom() + log.get(1).getLength(), "the tail is logged");
+            delayMillis = 0;
+            assertSameImage(render(local, 0), render(remote, 0), "page 0");
+        } finally {
+            local.dispose();
+            remote.dispose();
+        }
+    }
+
+    @Test
+    public void aFailedTailIsFetchedLaterAsBefore() throws Exception {
+        failSuffix = true;
+        byte[] bytes = resource("/updater/DSCP73_om_en.pdf");
+        served = bytes;
+        Document local = local(bytes);
+        Document remote = remote(UrlLoadOptions.defaults());
+        try {
+            assertTrue(ranges.stream().anyMatch(r -> r.startsWith("bytes=-")), "the tail was asked for");
+            assertTrue(remote.getFetchStats().getRecentRequests().stream()
+                    .anyMatch(r -> r.getFrom() > 0 && r.getInitiator() == FetchStats.Initiator.OPEN),
+                    "the end of the file was then read as before");
+            assertSameImage(render(local, 0), render(remote, 0), "page 0");
+        } finally {
+            local.dispose();
+            remote.dispose();
+        }
     }
 
     @Test
