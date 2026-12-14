@@ -31,7 +31,7 @@ import java.util.regex.Pattern;
 public final class LinearizationParameters {
 
     /** The dictionary must start this close to the start of the file. */
-    static final int SEARCH = 1024;
+    public static final int SEARCH = 1024;
 
     private static final Pattern FIRST_OBJECT = Pattern.compile(
             "\\A%PDF-\\d\\.\\d[^\\n\\r]*[\\r\\n]+(?:%[^\\n\\r]*[\\r\\n]+)*\\s*\\d+\\s+\\d+\\s+obj\\s*<<(.*?)>>",
@@ -39,13 +39,24 @@ public final class LinearizationParameters {
     private static final Pattern LINEARIZED = Pattern.compile("/Linearized\\s+[\\d.]+");
     private static final Pattern LENGTH = Pattern.compile("/L\\s+(\\d{1,18})(?![\\d.])");
     private static final Pattern FIRST_PAGE_END = Pattern.compile("/E\\s+(\\d{1,18})(?![\\d.])");
+    private static final Pattern PAGE_COUNT = Pattern.compile("/N\\s+(\\d{1,9})(?![\\d.])");
+    private static final Pattern FIRST_PAGE_OBJECT = Pattern.compile("/O\\s+(\\d{1,9})(?![\\d.])");
+    private static final Pattern HINTS = Pattern.compile("/H\\s*\\[\\s*(\\d{1,18})\\s+(\\d{1,18})"
+            + "(?:\\s+(\\d{1,18})\\s+(\\d{1,18}))?\\s*]");
 
     private final long length;
     private final long firstPageEnd;
+    private final int pageCount;
+    private final int firstPageObject;
+    private final long[] hints;
 
-    private LinearizationParameters(long length, long firstPageEnd) {
+    private LinearizationParameters(long length, long firstPageEnd, int pageCount, int firstPageObject,
+                                    long[] hints) {
         this.length = length;
         this.firstPageEnd = firstPageEnd;
+        this.pageCount = pageCount;
+        this.firstPageObject = firstPageObject;
+        this.hints = hints;
     }
 
     /**
@@ -70,7 +81,19 @@ public final class LinearizationParameters {
         if (!length.find() || !end.find()) {
             return null;
         }
-        return new LinearizationParameters(Long.parseLong(length.group(1)), Long.parseLong(end.group(1)));
+        Matcher pages = PAGE_COUNT.matcher(dictionary);
+        Matcher firstPage = FIRST_PAGE_OBJECT.matcher(dictionary);
+        Matcher hints = HINTS.matcher(dictionary);
+        long[] hintStreams = null;
+        if (hints.find()) {
+            hintStreams = hints.group(3) != null
+                    ? new long[]{Long.parseLong(hints.group(1)), Long.parseLong(hints.group(2)),
+                    Long.parseLong(hints.group(3)), Long.parseLong(hints.group(4))}
+                    : new long[]{Long.parseLong(hints.group(1)), Long.parseLong(hints.group(2))};
+        }
+        return new LinearizationParameters(Long.parseLong(length.group(1)), Long.parseLong(end.group(1)),
+                pages.find() ? Integer.parseInt(pages.group(1)) : -1,
+                firstPage.find() ? Integer.parseInt(firstPage.group(1)) : -1, hintStreams);
     }
 
     /** @return the file's length when it was linearized, {@code /L} */
@@ -81,6 +104,24 @@ public final class LinearizationParameters {
     /** @return the offset just past the first page's section, {@code /E} */
     public long getFirstPageEnd() {
         return firstPageEnd;
+    }
+
+    /** @return the number of pages, {@code /N}, or -1 when it's missing */
+    public int getPageCount() {
+        return pageCount;
+    }
+
+    /** @return the object number of the first page's page object, {@code /O}, or -1 when it's missing */
+    public int getFirstPageObject() {
+        return firstPageObject;
+    }
+
+    /**
+     * @return {@code /H}: the primary hint stream's offset and length, then the overflow hint stream's when there
+     * is one; or null when it's missing
+     */
+    public long[] getHints() {
+        return hints != null ? hints.clone() : null;
     }
 
     /**

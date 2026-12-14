@@ -56,6 +56,11 @@ public final class DocumentSource {
         return buffer;
     }
 
+    /** @return where {@link #getBuffer()} starts in the file: more than 0 when junk before the header was cut off */
+    public int getBase() {
+        return base;
+    }
+
     public void setBuffer(ByteBuffer buffer) {
         this.buffer = buffer;
     }

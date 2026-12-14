@@ -18,6 +18,8 @@ package org.icepdf.core.util;
 import org.icepdf.core.SecurityCallback;
 import org.icepdf.core.exceptions.PDFSecurityException;
 import org.icepdf.core.io.source.DocumentSource;
+import org.icepdf.core.io.source.HintTables;
+import org.icepdf.core.io.source.LinearizationParameters;
 import org.icepdf.core.io.source.RangeFetchException;
 import org.icepdf.core.pobjects.*;
 import org.icepdf.core.pobjects.acroform.InteractiveForm;
@@ -43,10 +45,12 @@ import org.icepdf.core.pobjects.structure.Indexer;
 import org.icepdf.core.pobjects.structure.exceptions.CrossReferenceStateException;
 import org.icepdf.core.pobjects.structure.exceptions.ObjectStateException;
 import org.icepdf.core.util.parser.object.ObjectLoader;
+import org.icepdf.core.util.parser.object.Parser;
 
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.lang.ref.SoftReference;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
@@ -131,6 +135,8 @@ public class Library {
     private CrossReferenceRoot crossReferenceRoot;
     // where each object starts (see objectStarts), and the index they were read from
     private volatile int[] objectStarts;
+    // the hint tables (a HintTables, or NO_HINT_TABLES once read and found wanting), see getHintTables
+    private volatile Object hintTables;
     private volatile CrossReferenceRoot objectStartsRoot;
 
     private final ObjectLoader objectLoader;
@@ -695,6 +701,91 @@ public class Library {
         }
         documentSource.prefetchRanges(ranges);
     }
+
+    /**
+     * @return a linearized file's hint tables (GH-707), or null for a file that isn't linearized, was changed
+     * after it was (its length isn't {@code /L}), or whose tables can't be read or don't hold together. Read
+     * once, on first use.
+     */
+    public HintTables getHintTables() {
+        Object tables = hintTables;
+        if (tables == null) {
+            synchronized (this) {
+                tables = hintTables;
+                if (tables == null) {
+                    tables = readHintTables();
+                    hintTables = tables != null ? tables : NO_HINT_TABLES;
+                }
+            }
+        }
+        return tables instanceof HintTables ? (HintTables) tables : null;
+    }
+
+    private HintTables readHintTables() {
+        try {
+            if (documentSource.getBase() != 0) {
+                return null; // junk before the header: the hints' offsets would all be off by it
+            }
+            ByteBuffer buffer = documentSource.getBuffer().duplicate();
+            int length = buffer.capacity();
+            documentSource.ensure(0, LinearizationParameters.SEARCH);
+            byte[] head = new byte[Math.min(length, LinearizationParameters.SEARCH)];
+            buffer.position(0);
+            buffer.get(head);
+            LinearizationParameters parameters = LinearizationParameters.read(head);
+            if (parameters == null || !parameters.isCurrent(length) || parameters.getHints() == null) {
+                return null;
+            }
+            long[] h = parameters.getHints();
+            Stream primary = hintStream(h[0], length);
+            if (primary == null) {
+                return null;
+            }
+            byte[] hints = primary.getDecodedStreamBytes();
+            if (h.length == 4) {
+                Stream overflow = hintStream(h[2], length);
+                if (overflow == null) {
+                    return null;
+                }
+                byte[] more = overflow.getDecodedStreamBytes();
+                byte[] joined = Arrays.copyOf(hints, hints.length + more.length);
+                System.arraycopy(more, 0, joined, hints.length, more.length);
+                hints = joined;
+            }
+            Object shared = primary.getEntries().get(HINT_SHARED_KEY);
+            if (!(shared instanceof Number)) {
+                return null;
+            }
+            HintTables tables = HintTables.read(hints, ((Number) shared).intValue(), parameters,
+                    this::uncompressedOffset);
+            if (tables == null) {
+                logger.fine(() -> "Hint tables don't hold together" + originSuffix());
+            }
+            return tables;
+        } catch (IOException | ObjectStateException | RuntimeException e) {
+            logger.log(Level.FINE, e, () -> "Hint tables not read" + originSuffix());
+            return null;
+        }
+    }
+
+    /** @return where the cross-reference has object {@code number} 0, or -1 when it's compressed or missing */
+    private long uncompressedOffset(int number) {
+        CrossReferenceEntry entry = findEntry(new Reference(number, 0));
+        return entry instanceof CrossReferenceUsedEntry
+                ? ((CrossReferenceUsedEntry) entry).getFilePositionOfObject() : -1;
+    }
+
+    private Stream hintStream(long offset, int length) throws IOException, ObjectStateException {
+        if (offset <= 0 || offset >= length) {
+            return null;
+        }
+        PObject object = new Parser(this).getPObject(documentSource.getBuffer().duplicate(), (int) offset);
+        return object != null && object.getObject() instanceof Stream ? (Stream) object.getObject() : null;
+    }
+
+    private static final Name HINT_SHARED_KEY = new Name("S");
+    // read and found wanting, as opposed to not read yet (null)
+    private static final Object NO_HINT_TABLES = new Object();
 
     /** The most {@link #prefetchWholeObjects} fetches for one object ahead of reading it. */
     static final int MAX_WHOLE_OBJECT = 8 * 1024 * 1024;
