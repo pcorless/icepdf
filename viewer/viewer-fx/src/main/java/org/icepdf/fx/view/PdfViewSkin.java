@@ -54,6 +54,7 @@ import org.icepdf.fx.view.internal.raster.PageTransforms;
 import org.icepdf.fx.view.internal.raster.RasterBuffer;
 import org.icepdf.fx.view.internal.raster.TileCache;
 import org.icepdf.fx.view.internal.raster.TileGrid;
+import org.icepdf.fx.view.internal.raster.PagePrefetcher;
 import org.icepdf.fx.view.internal.raster.TileRenderer;
 import org.icepdf.fx.view.internal.raster.TileScheduler;
 import org.icepdf.fx.view.internal.text.CaretNavigator;
@@ -93,6 +94,8 @@ final class PdfViewSkin extends SkinBase<PdfView> implements InputRouter.Host {
     // tiles on screen, the cache and the renderer behind them, and annotation tile bookkeeping.
     private final TileScheduler tiles;
     private final TileRenderer renderer;
+    // a remote document's pages beside the current one, fetched ahead of turning to them (GH-707).
+    private final PagePrefetcher neighbours = new PagePrefetcher();
     private final TileCache cache;
     // page text: loading, selection, search hits and the caret on each page.
     private final TextLayers text = new TextLayers(getSkinnable(),
@@ -292,6 +295,7 @@ final class PdfViewSkin extends SkinBase<PdfView> implements InputRouter.Host {
         releaseHidden.stop();
         // the pool's threads are shared: cancelling this view's work is all there is to stop.
         renderOwner.dispose();
+        neighbours.dispose();
         tiles.dispose();
         text.dispose();
         getSkinnable().removeEventHandler(ScrollEvent.SCROLL, scrollHandler);
@@ -369,6 +373,7 @@ final class PdfViewSkin extends SkinBase<PdfView> implements InputRouter.Host {
         firstPaintPending = document != null;
         applyCursor();
         renderer.setDocument(document);
+        neighbours.setDocument(document);
         text.documentChanged(document);
         accessibility.documentChanged();
         // drop the previous document's layout before anything refreshes: its slots index pages the
@@ -590,6 +595,11 @@ final class PdfViewSkin extends SkinBase<PdfView> implements InputRouter.Host {
         pageScroll.start();
     }
 
+    /** For tests: the pages beside the current one fetched ahead. */
+    PagePrefetcher neighbours() {
+        return neighbours;
+    }
+
     /** The current layout, or null before a document is laid out. */
     DocumentLayout layout() {
         return layout;
@@ -657,12 +667,14 @@ final class PdfViewSkin extends SkinBase<PdfView> implements InputRouter.Host {
      */
     private void refresh() {
         if (layout == null || document == null || viewportW <= 0 || viewportH <= 0) {
+            neighbours.want(List.of());
             clearLayers();
             getSkinnable().setRendering(false);
             return;
         }
         // out of the scene nothing is seen: render nothing (see releaseRasters).
         if (getSkinnable().getScene() == null) {
+            neighbours.want(List.of());
             getSkinnable().setRendering(false);
             return;
         }
@@ -749,6 +761,10 @@ final class PdfViewSkin extends SkinBase<PdfView> implements InputRouter.Host {
             applyCursor();
         }
         publishCurrentPage();
+        // the pages beside this one once it shows, so their fetches don't hold up its own
+        neighbours.want(zoomSettling || incomplete ? List.of()
+                : PagePrefetcher.neighbours(control.getCurrentPageIndex(), document.getNumberOfPages(),
+                control.getViewMode().isFacing(), keep));
     }
 
     /** @return true when every visible tile of the page is showing (or has failed) */
