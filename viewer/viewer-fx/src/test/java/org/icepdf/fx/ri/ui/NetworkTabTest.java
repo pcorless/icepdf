@@ -15,8 +15,6 @@
  */
 package org.icepdf.fx.ri.ui;
 
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
 import javafx.scene.control.Label;
 import javafx.scene.paint.Color;
 import org.icepdf.core.pobjects.FetchStats;
@@ -25,6 +23,7 @@ import org.icepdf.fx.ri.UserLayout;
 import org.icepdf.fx.ri.ViewerFeatures;
 import org.icepdf.fx.ri.document.DocumentSession;
 import org.icepdf.fx.testing.Fx;
+import org.icepdf.test.http.RangeTestServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,15 +31,11 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
-import java.io.OutputStream;
-import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Duration;
-import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -54,10 +49,7 @@ class NetworkTabTest {
     private static final Path FIXTURE = Paths.get("../../core/core-awt/src/test/resources/updater/DSCP73_om_en.pdf");
 
     private PdfViewer viewer;
-    private HttpServer server;
-    private byte[] served;
-    // range requests still to answer 503
-    private final AtomicInteger busyLeft = new AtomicInteger();
+    private RangeTestServer server;
     private NetworkTab tab;
 
     @BeforeAll
@@ -68,11 +60,7 @@ class NetworkTabTest {
     @BeforeEach
     void build() throws IOException {
         assumeTrue(Files.exists(FIXTURE), "fixture not found");
-        served = Files.readAllBytes(FIXTURE);
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/", this::serve);
-        server.setExecutor(Executors.newFixedThreadPool(4));
-        server.start();
+        server = RangeTestServer.serving(Files.readAllBytes(FIXTURE));
         viewer = Fx.call(() -> {
             PdfViewer v = PdfViewer.create(ViewerFeatures.builder(ViewerFeatures.Preset.FULL).build(),
                     UserLayout.inMemory());
@@ -86,39 +74,11 @@ class NetworkTabTest {
     void dispose() {
         DocumentSession.NETWORK_THROTTLE.set(Duration.ZERO, 0);
         if (viewer != null) Fx.run(viewer::dispose);
-        if (server != null) server.stop(0);
-    }
-
-    private void serve(HttpExchange exchange) throws IOException {
-        String range = exchange.getRequestHeaders().getFirst("Range");
-        // the tail asked for on opening (bytes=-n) is best effort and not retried, so it isn't kept busy
-        if (range != null && !range.startsWith("bytes=0-") && !range.startsWith("bytes=-")
-                && busyLeft.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
-            exchange.getResponseHeaders().add("Retry-After", "0");
-            exchange.sendResponseHeaders(503, -1);
-            exchange.close();
-            return;
-        }
-        try (OutputStream out = exchange.getResponseBody()) {
-            if (range != null && range.startsWith("bytes=")) {
-                String[] bounds = range.substring(6).split("-");
-                // a suffix range, bytes=-n, is the tail asked for on opening
-                int start = bounds[0].isEmpty() ? Math.max(0, served.length - Integer.parseInt(bounds[1]))
-                        : Integer.parseInt(bounds[0]);
-                int end = bounds[0].isEmpty() ? served.length - 1
-                        : Math.min(served.length - 1, Integer.parseInt(bounds[1]));
-                exchange.getResponseHeaders().add("Content-Range", "bytes " + start + "-" + end + "/" + served.length);
-                exchange.sendResponseHeaders(206, end - start + 1);
-                out.write(served, start, end - start + 1);
-            } else {
-                exchange.sendResponseHeaders(200, served.length);
-                out.write(served);
-            }
-        }
+        if (server != null) server.close();
     }
 
     private URI address() {
-        return URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/manuals/DSCP73_om_en.pdf");
+        return server.uri("/manuals/DSCP73_om_en.pdf");
     }
 
     private void openRemote() {
@@ -172,7 +132,7 @@ class NetworkTabTest {
     @DisplayName("retries after busy answers are counted, and the filter keeps only those")
     @Test
     void retriesShow() {
-        busyLeft.set(2);
+        server.busy(2);
         openRemote();
         poll();
         FetchStats stats = Fx.call(() -> viewer.getSession().getDocument().getFetchStats());

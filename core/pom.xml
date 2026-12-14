@@ -17,6 +17,7 @@
     <modules>
         <module>core-awt</module>
         <module>core-fonts</module>
+        <module>core-test-support</module>
     </modules>
 
     <dependencyManagement>

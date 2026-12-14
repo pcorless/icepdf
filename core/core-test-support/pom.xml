@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/maven-v4_0_0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.github.pcorless.icepdf</groupId>
+        <artifactId>core</artifactId>
+        <version>8.1.0-SNAPSHOT</version>
+    </parent>
+    <artifactId>icepdf-test-support</artifactId>
+    <packaging>jar</packaging>
+    <name>icepdf :: Core :: Test support</name>
+    <description>
+        An HTTP range server for tests and corpus runs (GH-725). Used by the tests only; never published.
+    </description>
+
+    <properties>
+        <maven.deploy.skip>true</maven.deploy.skip>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>${junit.bom.version}</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

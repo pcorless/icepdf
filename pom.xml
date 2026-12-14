@@ -157,6 +157,7 @@
                                  Matched by artifactId; the plugin ignores maven.deploy.skip. Keep in step
                                  with the modules under examples/. -->
                             <excludeArtifacts>
+                                <excludeArtifact>icepdf-test-support</excludeArtifact>
                                 <excludeArtifact>annotation</excludeArtifact>
                                 <excludeArtifact>annotation-callback</excludeArtifact>
                                 <excludeArtifact>annotation-creation</excludeArtifact>

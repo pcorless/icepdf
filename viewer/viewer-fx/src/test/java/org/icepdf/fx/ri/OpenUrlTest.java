@@ -15,8 +15,6 @@
  */
 package org.icepdf.fx.ri;
 
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
 import javafx.scene.Node;
 import org.icepdf.core.pobjects.Document;
 import org.icepdf.fx.i18n.Messages;
@@ -24,6 +22,7 @@ import org.icepdf.fx.ri.document.DocumentPane;
 import org.icepdf.fx.ri.document.DocumentSession;
 import org.icepdf.fx.testing.Fx;
 import org.icepdf.fx.testing.ScriptedDialogs;
+import org.icepdf.test.http.RangeTestServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,14 +31,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
-import java.io.OutputStream;
-import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicLong;
+import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -57,11 +53,8 @@ class OpenUrlTest {
     Path dir;
     private PdfViewer viewer;
     private final ScriptedDialogs dialogs = new ScriptedDialogs();
-    private HttpServer server;
+    private RangeTestServer server;
     private byte[] served;
-    private final AtomicLong bytesServed = new AtomicLong();
-    // a slow server: each range answer waits this long, so a page's fetch spans several status polls
-    private volatile long rangeDelayMillis;
 
     @BeforeAll
     static void fx() {
@@ -72,10 +65,7 @@ class OpenUrlTest {
     void build() throws IOException {
         assumeTrue(Files.exists(FIXTURE), "fixture not found");
         served = Files.readAllBytes(FIXTURE);
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/", this::serve);
-        server.setExecutor(Executors.newFixedThreadPool(4));
-        server.start();
+        server = RangeTestServer.serving(served);
         viewer = Fx.call(() -> {
             PdfViewer v = PdfViewer.create(ViewerFeatures.builder(ViewerFeatures.Preset.FULL).multipleDocuments(true).build(),
                     UserLayout.inMemory());
@@ -88,40 +78,11 @@ class OpenUrlTest {
     @AfterEach
     void dispose() {
         if (viewer != null) Fx.run(viewer::dispose);
-        if (server != null) server.stop(0);
-    }
-
-    private void serve(HttpExchange exchange) throws IOException {
-        String range = exchange.getRequestHeaders().getFirst("Range");
-        try (OutputStream out = exchange.getResponseBody()) {
-            if (range != null && range.startsWith("bytes=")) {
-                if (rangeDelayMillis > 0) {
-                    try {
-                        Thread.sleep(rangeDelayMillis);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                    }
-                }
-                String[] bounds = range.substring(6).split("-");
-                // a suffix range, bytes=-n, is the tail asked for on opening
-                int start = bounds[0].isEmpty() ? Math.max(0, served.length - Integer.parseInt(bounds[1]))
-                        : Integer.parseInt(bounds[0]);
-                int end = bounds[0].isEmpty() ? served.length - 1
-                        : Math.min(served.length - 1, Integer.parseInt(bounds[1]));
-                exchange.getResponseHeaders().add("Content-Range", "bytes " + start + "-" + end + "/" + served.length);
-                exchange.sendResponseHeaders(206, end - start + 1);
-                out.write(served, start, end - start + 1);
-                bytesServed.addAndGet(end - start + 1);
-            } else {
-                exchange.sendResponseHeaders(200, served.length);
-                out.write(served);
-                bytesServed.addAndGet(served.length);
-            }
-        }
+        if (server != null) server.close();
     }
 
     private String address() {
-        return "http://127.0.0.1:" + server.getAddress().getPort() + "/manuals/DSCP73_om_en.pdf";
+        return server.uri("/manuals/DSCP73_om_en.pdf").toString();
     }
 
     private void openTyped(String typed) {
@@ -212,7 +173,8 @@ class OpenUrlTest {
         Node status = Fx.call(() -> pane.getNode().lookup(".fetch-status"));
         assertNotNull(status);
         // a page far into the manual brings bytes not fetched yet, slowly
-        rangeDelayMillis = 400;
+        // a slow server: each answer waits, so a page's fetch spans several status polls
+        server.delay(Duration.ofMillis(400));
         Fx.run(() -> viewer.getView().setCurrentPageIndex(viewer.getView().getPageCount() - 1));
         Fx.waitFor("the status", status::isVisible);
         String text = ((javafx.scene.control.Label) status).getText();

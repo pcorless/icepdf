@@ -1,5 +1,6 @@
 include 'core:core-awt',
         'core:core-fonts',
+        'core:core-test-support',
         'viewer:viewer-awt',
         'viewer:viewer-fx',
         'qa:viewer-jfx',

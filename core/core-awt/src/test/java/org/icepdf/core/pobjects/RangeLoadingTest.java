@@ -15,10 +15,9 @@
  */
 package org.icepdf.core.pobjects;
 
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
 import org.icepdf.core.util.GraphicsRenderingHints;
 import org.icepdf.core.util.updater.WriteMode;
+import org.icepdf.test.http.RangeTestServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,11 +26,9 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.net.Authenticator;
-import java.net.InetSocketAddress;
 import java.net.PasswordAuthentication;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -40,11 +37,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.zip.GZIPOutputStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -54,137 +46,20 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 public class RangeLoadingTest {
 
-    private enum Mode {RANGES, NO_RANGES, GZIP}
-
-    private HttpServer server;
-    private volatile byte[] served;
-    private volatile Mode mode = Mode.RANGES;
-    private volatile String requiredAuthorization;
-    private final AtomicLong bytesServed = new AtomicLong();
-    private final AtomicInteger requests = new AtomicInteger();
-    private final AtomicInteger rangeRequests = new AtomicInteger();
-    private final AtomicInteger live = new AtomicInteger();
-    private final AtomicInteger peak = new AtomicInteger();
-    // range requests still to answer 503, "busy"
-    private final AtomicInteger busyLeft = new AtomicInteger();
-    // range requests reaching this offset still to fail with a 500, not retried
-    private volatile long failAt = -1;
-    private final AtomicInteger failuresLeft = new AtomicInteger();
-    // a pause before each answer, so requests sent together are out together
-    private volatile long delayMillis;
-    // suffix ranges (bytes=-n) answered 500
-    private volatile boolean failSuffix;
-    private final List<String> ranges = new CopyOnWriteArrayList<>();
+    private RangeTestServer server;
 
     @BeforeEach
     void start() throws IOException {
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/", this::serve);
-        server.setExecutor(Executors.newFixedThreadPool(8));
-        server.start();
+        server = RangeTestServer.serving(new byte[0]);
     }
 
     @AfterEach
     void stop() {
-        server.stop(0);
-    }
-
-    private void serve(HttpExchange exchange) throws IOException {
-        requests.incrementAndGet();
-        peak.accumulateAndGet(live.incrementAndGet(), Math::max);
-        try {
-            answer(exchange);
-        } finally {
-            live.decrementAndGet();
-        }
-    }
-
-    private void answer(HttpExchange exchange) throws IOException {
-        byte[] data = served;
-        if (requiredAuthorization != null
-                && !requiredAuthorization.equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
-            exchange.getResponseHeaders().add("WWW-Authenticate", "Basic realm=\"662\"");
-            exchange.sendResponseHeaders(401, -1);
-            exchange.close();
-            return;
-        }
-        String range = exchange.getRequestHeaders().getFirst("Range");
-        if (range != null) {
-            rangeRequests.incrementAndGet();
-            ranges.add(range);
-        }
-        if (delayMillis > 0) {
-            try {
-                Thread.sleep(delayMillis);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }
-        if (failSuffix && range != null && range.startsWith("bytes=-")) {
-            exchange.sendResponseHeaders(500, -1);
-            exchange.close();
-            return;
-        }
-        // the tail asked for on opening (bytes=-n) is best effort and not retried, so it isn't kept busy
-        if (range != null && !range.startsWith("bytes=0-") && !range.startsWith("bytes=-")
-                && busyLeft.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
-            exchange.getResponseHeaders().add("Retry-After", "0");
-            exchange.sendResponseHeaders(503, -1);
-            exchange.close();
-            return;
-        }
-        if (range != null && failAt >= 0 && range.startsWith("bytes=") && covers(range, failAt)
-                && failuresLeft.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
-            exchange.sendResponseHeaders(500, -1);
-            exchange.close();
-            return;
-        }
-        try (OutputStream out = exchange.getResponseBody()) {
-            if (mode == Mode.GZIP) {
-                ByteArrayOutputStream zipped = new ByteArrayOutputStream();
-                try (GZIPOutputStream gzip = new GZIPOutputStream(zipped)) {
-                    gzip.write(data);
-                }
-                exchange.getResponseHeaders().add("Content-Encoding", "gzip");
-                exchange.getResponseHeaders().add("Content-Range", "bytes 0-" + (zipped.size() - 1) + "/" + zipped.size());
-                exchange.sendResponseHeaders(range != null ? 206 : 200, zipped.size());
-                out.write(zipped.toByteArray());
-                bytesServed.addAndGet(zipped.size());
-            } else if (mode == Mode.RANGES && range != null && range.startsWith("bytes=")) {
-                long[] bounds = bounds(range, data.length);
-                int start = (int) bounds[0];
-                int end = (int) bounds[1];
-                exchange.getResponseHeaders().add("Content-Range", "bytes " + start + "-" + end + "/" + data.length);
-                exchange.sendResponseHeaders(206, end - start + 1);
-                out.write(data, start, end - start + 1);
-                bytesServed.addAndGet(end - start + 1);
-            } else {
-                exchange.sendResponseHeaders(200, data.length);
-                out.write(data);
-                bytesServed.addAndGet(data.length);
-            }
-        }
-    }
-
-    private boolean covers(String range, long offset) {
-        long[] bounds = bounds(range, served.length);
-        return bounds[0] <= offset && offset <= bounds[1];
-    }
-
-    /** First and last byte of {@code bytes=a-b}, {@code bytes=a-} or a suffix {@code bytes=-n}, clipped. */
-    private static long[] bounds(String range, long length) {
-        String spec = range.substring(6);
-        int dash = spec.indexOf('-');
-        if (dash == 0) {
-            return new long[]{Math.max(0, length - Long.parseLong(spec.substring(1))), length - 1};
-        }
-        long start = Long.parseLong(spec.substring(0, dash));
-        long end = dash == spec.length() - 1 ? length - 1 : Long.parseLong(spec.substring(dash + 1));
-        return new long[]{start, Math.min(length - 1, end)};
+        server.close();
     }
 
     private URL url() throws IOException {
-        return new URL("http://127.0.0.1:" + server.getAddress().getPort() + "/doc.pdf");
+        return server.uri("/doc.pdf").toURL();
     }
 
     private static byte[] resource(String name) throws IOException {
@@ -227,7 +102,7 @@ public class RangeLoadingTest {
     }
 
     private void assertRendersAsLocal(byte[] bytes, UrlLoadOptions options, int pages) throws Exception {
-        served = bytes;
+        server.document(bytes);
         Document local = local(bytes);
         Document remote = remote(options);
         try {
@@ -244,18 +119,18 @@ public class RangeLoadingTest {
     @Test
     public void thePageRendersAsLocalFromAFractionOfTheFile() throws Exception {
         byte[] bytes = resource("/updater/DSCP73_om_en.pdf");
-        served = bytes;
+        server.document(bytes);
         Document local = local(bytes);
         Document remote = remote(chunks(16 * 1024));
         try {
             assertSameImage(render(local, 0), render(remote, 0), "page 0");
-            long fetched = bytesServed.get();
+            long fetched = server.bytesServed();
             assertTrue(fetched < bytes.length / 4,
                     "page 1 took " + fetched + " of " + bytes.length + " bytes");
             // a page later in the book brings its own objects, not the rest of the file
             int last = local.getNumberOfPages() - 1;
             assertSameImage(render(local, last), render(remote, last), "page " + last);
-            assertTrue(bytesServed.get() < bytes.length / 2, bytesServed.get() + " of " + bytes.length);
+            assertTrue(server.bytesServed() < bytes.length / 2, server.bytesServed() + " of " + bytes.length);
         } finally {
             local.dispose();
             remote.dispose();
@@ -266,14 +141,14 @@ public class RangeLoadingTest {
     public void prefetchedPagesHaveTheirSizesFromAFewPercentOfTheFile() throws Exception {
         // a linearized manual: each page's dictionary sits beside its content, 132 of them across the file
         byte[] bytes = resource("/updater/DSCP73_om_en.pdf");
-        served = bytes;
+        server.document(bytes);
         Document local = local(bytes);
         Document remote = remote(UrlLoadOptions.defaults());
         try {
-            long beforePrefetch = requests.get();
+            long beforePrefetch = server.requestCount();
             remote.getPageTree().prefetchPages();
-            long prefetchRequests = requests.get() - beforePrefetch;
-            long afterPrefetch = requests.get();
+            long prefetchRequests = server.requestCount() - beforePrefetch;
+            long afterPrefetch = server.requestCount();
             for (int page = 0; page < local.getNumberOfPages(); page++) {
                 PDimension expected = local.getPageTree().getPage(page).getSize(Page.BOUNDARY_CROPBOX, 0f, 1f);
                 PDimension actual = remote.getPageTree().getPage(page).getSize(Page.BOUNDARY_CROPBOX, 0f, 1f);
@@ -281,10 +156,10 @@ public class RangeLoadingTest {
                 assertEquals(expected.getHeight(), actual.getHeight(), "page " + page);
             }
             assertTrue(prefetchRequests > 1, prefetchRequests + " prefetch requests");
-            assertTrue(requests.get() - afterPrefetch <= 2,
-                    "the sizes waited on " + (requests.get() - afterPrefetch) + " requests after the prefetch");
-            assertTrue(bytesServed.get() < bytes.length / 5, bytesServed.get() + " of " + bytes.length);
-            assertTrue(peak.get() <= 4, "at most 4 requests out at once, not " + peak.get());
+            assertTrue(server.requestCount() - afterPrefetch <= 2,
+                    "the sizes waited on " + (server.requestCount() - afterPrefetch) + " requests after the prefetch");
+            assertTrue(server.bytesServed() < bytes.length / 5, server.bytesServed() + " of " + bytes.length);
+            assertTrue(server.peakConcurrent() <= 4, "at most 4 requests out at once, not " + server.peakConcurrent());
             assertSameImage(render(local, 0), render(remote, 0), "page 0");
         } finally {
             local.dispose();
@@ -294,20 +169,20 @@ public class RangeLoadingTest {
 
     @Test
     public void aBusyServerIsWaitedFor() throws Exception {
-        busyLeft.set(2);
+        server.busy(2);
         byte[] bytes = resource("/updater/DSCP73_om_en.pdf");
-        served = bytes;
+        server.document(bytes);
         Document local = local(bytes);
         Document remote = remote(UrlLoadOptions.defaults());
         try {
             assertSameImage(render(local, 0), render(remote, 0), "page 0");
-            assertEquals(0, busyLeft.get(), "the busy answers were all given");
+            assertEquals(0, server.busyLeft(), "the busy answers were all given");
             FetchStats stats = remote.getFetchStats();
             assertEquals(2, stats.getRetries());
             assertEquals(0, stats.getFailures());
             assertTrue(stats.getRecentRequests().stream().anyMatch(r -> r.getRetries() > 0 && r.getStatus() == 206));
             assertEquals(FetchStats.Initiator.OPEN, stats.getRecentRequests().get(0).getInitiator());
-            assertEquals(requests.get(), stats.getRequestCount() + stats.getRetries(),
+            assertEquals(server.requestCount(), stats.getRequestCount() + stats.getRetries(),
                     "every request the server saw is in the log, retries as retries");
             assertNull(local.getFetchStats(), "a local document has none");
         } finally {
@@ -319,7 +194,7 @@ public class RangeLoadingTest {
     @Test
     public void aThrottleSlowsTheFetch() throws Exception {
         byte[] bytes = resource("/updater/DSCP73_om_en.pdf");
-        served = bytes;
+        server.document(bytes);
         long started = System.nanoTime();
         Document remote = remote(UrlLoadOptions.builder()
                 .throttle(new NetworkThrottle(Duration.ofMillis(100), 0)).build());
@@ -337,7 +212,7 @@ public class RangeLoadingTest {
     @Test
     public void savingFetchesTheRestAndWritesTheSameBytes() throws Exception {
         byte[] bytes = resource("/updater/R&D-05-Carbon.pdf");
-        served = bytes;
+        server.document(bytes);
         Document local = local(bytes);
         Document remote = remote(chunks(4 * 1024));
         try {
@@ -374,15 +249,15 @@ public class RangeLoadingTest {
         // point startxref at nothing: the index is rebuilt by scanning the whole file
         byte[] broken = (text.substring(0, startxref) + "startxref\n7\n%%EOF\n").getBytes(StandardCharsets.ISO_8859_1);
         assertRendersAsLocal(broken, chunks(4 * 1024), 2);
-        assertTrue(bytesServed.get() >= broken.length);
+        assertTrue(server.bytesServed() >= broken.length);
     }
 
     @Test
     public void aServerWithoutRangesSendsTheWholeDocument() throws Exception {
-        mode = Mode.NO_RANGES;
+        server.mode(RangeTestServer.Mode.NO_RANGES);
         assertRendersAsLocal(resource("/updater/R&D-05-Carbon.pdf"), chunks(4 * 1024), 2);
         // the tail, asked for alongside, is refused as soon as its answer turns out to be the document too
-        assertTrue(requests.get() <= 2, "the first answer was the document, " + requests.get() + " requests");
+        assertTrue(server.requestCount() <= 2, "the first answer was the document, " + server.requestCount() + " requests");
     }
 
     /**
@@ -392,25 +267,25 @@ public class RangeLoadingTest {
     @Test
     public void theTailIsAskedForAlongsideTheFirstChunk() throws Exception {
         byte[] bytes = resource("/updater/DSCP73_om_en.pdf");
-        served = bytes;
-        delayMillis = 300;
+        server.document(bytes);
+        server.delay(Duration.ofMillis(300));
         Document local = local(bytes);
         Document remote = remote(UrlLoadOptions.defaults());
         try {
-            assertEquals("bytes=0-65535", ranges.stream().filter(r -> r.startsWith("bytes=0-")).findFirst()
-                    .orElse(null), "the first chunk: " + ranges);
-            assertTrue(ranges.stream().anyMatch(r -> r.startsWith("bytes=-")), "a suffix range: " + ranges);
-            assertEquals(2, peak.get(), "the two were out at once");
+            assertEquals("bytes=0-65535", server.ranges().stream().filter(r -> r.startsWith("bytes=0-")).findFirst()
+                    .orElse(null), "the first chunk: " + server.ranges());
+            assertTrue(server.ranges().stream().anyMatch(r -> r.startsWith("bytes=-")), "a suffix range: " + server.ranges());
+            assertEquals(2, server.peakConcurrent(), "the two were out at once");
             // the end of the file the parser reads on opening came with the suffix range, not after the first chunk
             long tailStart = bytes.length - 64 * 1024;
-            assertTrue(ranges.stream().filter(r -> !r.startsWith("bytes=-"))
-                            .allMatch(r -> bounds(r, bytes.length)[1] < tailStart),
-                    "nothing in the last 64 KB asked for again: " + ranges);
+            assertTrue(server.ranges().stream().filter(r -> !r.startsWith("bytes=-"))
+                            .allMatch(r -> RangeTestServer.parseRange(r, bytes.length)[1] < tailStart),
+                    "nothing in the last 64 KB asked for again: " + server.ranges());
             List<FetchStats.Request> log = remote.getFetchStats().getRecentRequests();
             assertTrue(log.subList(0, 2).stream()
                     .allMatch(r -> r.getInitiator() == FetchStats.Initiator.OPEN && r.getStatus() == 206), "" + log);
             assertEquals(bytes.length, log.get(1).getFrom() + log.get(1).getLength(), "the tail is logged");
-            delayMillis = 0;
+            server.delay(Duration.ZERO);
             assertSameImage(render(local, 0), render(remote, 0), "page 0");
         } finally {
             local.dispose();
@@ -420,13 +295,12 @@ public class RangeLoadingTest {
 
     @Test
     public void aFailedTailIsFetchedLaterAsBefore() throws Exception {
-        failSuffix = true;
         byte[] bytes = resource("/updater/DSCP73_om_en.pdf");
-        served = bytes;
+        server.document(bytes).failAt(bytes.length - 1, 1); // the tail, asked for first
         Document local = local(bytes);
         Document remote = remote(UrlLoadOptions.defaults());
         try {
-            assertTrue(ranges.stream().anyMatch(r -> r.startsWith("bytes=-")), "the tail was asked for");
+            assertTrue(server.ranges().stream().anyMatch(r -> r.startsWith("bytes=-")), "the tail was asked for");
             assertTrue(remote.getFetchStats().getRecentRequests().stream()
                     .anyMatch(r -> r.getFrom() > 0 && r.getInitiator() == FetchStats.Initiator.OPEN),
                     "the end of the file was then read as before");
@@ -439,9 +313,9 @@ public class RangeLoadingTest {
 
     @Test
     public void aCompressedAnswerIsNeverTakenForRanges() throws Exception {
-        mode = Mode.GZIP;
+        server.mode(RangeTestServer.Mode.GZIP);
         byte[] bytes = resource("/updater/R&D-05-Carbon.pdf");
-        served = bytes;
+        server.document(bytes);
         // the client asked for identity and got gzip anyway: it can't address that by byte range, so it asks
         // again for the whole thing, which the JDK client doesn't unzip either. Opening must fail cleanly or
         // succeed; it must not render garbage from misplaced ranges.
@@ -458,11 +332,11 @@ public class RangeLoadingTest {
 
     @Test
     public void requestHeadersGoWithEveryRequest() throws Exception {
-        requiredAuthorization = "Bearer 662";
+        server.requireAuthorization("Bearer 662");
         byte[] bytes = resource("/updater/R&D-05-Carbon.pdf");
         assertRendersAsLocal(bytes, UrlLoadOptions.builder().chunkSize(2 * 1024)
                 .header("Authorization", "Bearer 662").build(), 2);
-        assertTrue(requests.get() > 1, "ranges were requested");
+        assertTrue(server.requestCount() > 1, "ranges were requested");
         Document denied = new Document();
         try {
             assertThrows(IOException.class, () -> denied.setUrl(url(), chunks(2 * 1024)));
@@ -480,12 +354,11 @@ public class RangeLoadingTest {
         long xref = Long.parseLong(text.substring(startxref + 9).trim().split("\\s+")[0]);
         byte[] bytes = (text.substring(0, startxref) + "%" + "x".repeat(100_000) + "\nstartxref\n" + xref
                 + "\n%%EOF\n").getBytes(StandardCharsets.ISO_8859_1);
-        served = bytes;
-        failAt = xref;
-        failuresLeft.set(1);
+        server.document(bytes);
+        server.failAt(xref, 1);
         // the bytes not arriving isn't a damaged file: no rebuild, which would fetch the whole document
         assertThrows(IOException.class, () -> remote(chunks(4 * 1024)));
-        assertTrue(bytesServed.get() < bytes.length / 2, bytesServed.get() + " of " + bytes.length);
+        assertTrue(server.bytesServed() < bytes.length / 2, server.bytesServed() + " of " + bytes.length);
         // the failure was the network's: the next open succeeds
         assertRendersAsLocal(bytes, chunks(4 * 1024), 1);
     }
@@ -512,7 +385,7 @@ public class RangeLoadingTest {
         }
         pdf.append("trailer\n<< /Size ").append(objects.size() + 1).append(" /Root 1 0 R >>\nstartxref\n")
                 .append(xref).append("\n%%EOF\n");
-        served = pdf.toString().getBytes(StandardCharsets.ISO_8859_1);
+        server.document(pdf.toString().getBytes(StandardCharsets.ISO_8859_1));
         Document remote = remote(chunks(4 * 1024));
         try {
             assertFalse(remote.isFullyLoaded());
@@ -525,15 +398,15 @@ public class RangeLoadingTest {
     @Test
     public void theOldSetUrlDownloadsTheWholeDocumentFirst() throws Exception {
         byte[] bytes = resource("/updater/R&D-05-Carbon.pdf");
-        served = bytes;
+        server.document(bytes);
         Document local = local(bytes);
         Document remote = new Document();
         try {
             remote.setUrl(url());
             assertTrue(remote.isFullyLoaded(), "loaded whole, as in 8.0");
-            assertEquals(1, requests.get());
-            assertEquals(0, rangeRequests.get(), "no ranges asked for");
-            assertEquals(bytes.length, bytesServed.get());
+            assertEquals(1, server.requestCount());
+            assertEquals(0, server.rangeRequestCount(), "no ranges asked for");
+            assertEquals(bytes.length, server.bytesServed());
             assertSameImage(render(local, 0), render(remote, 0), "page 0");
         } finally {
             local.dispose();
@@ -545,9 +418,9 @@ public class RangeLoadingTest {
     public void theOldSetUrlAnswersAChallengeWithTheDefaultAuthenticator() throws Exception {
         // read through a URLConnection, as in 8.0, so the JVM's default Authenticator answers
         byte[] bytes = resource("/updater/R&D-05-Carbon.pdf");
-        served = bytes;
-        requiredAuthorization = "Basic " + Base64.getEncoder().encodeToString(
-                "user:662".getBytes(StandardCharsets.ISO_8859_1));
+        server.document(bytes);
+        server.requireAuthorization("Basic " + Base64.getEncoder().encodeToString(
+                "user:662".getBytes(StandardCharsets.ISO_8859_1)));
         Authenticator previous = Authenticator.getDefault();
         Authenticator.setDefault(new Authenticator() {
             @Override
@@ -559,7 +432,7 @@ public class RangeLoadingTest {
         try {
             remote.setUrl(url());
             assertTrue(remote.getNumberOfPages() > 0);
-            assertTrue(requests.get() > 1, "challenged, then answered");
+            assertTrue(server.requestCount() > 1, "challenged, then answered");
         } finally {
             Authenticator.setDefault(previous);
             remote.dispose();
@@ -575,7 +448,7 @@ public class RangeLoadingTest {
             Files.write(file, bytes);
             remote.setUrl(file.toUri().toURL());
             assertTrue(remote.getNumberOfPages() > 0);
-            assertEquals(0, requests.get());
+            assertEquals(0, server.requestCount());
         } finally {
             remote.dispose();
             Files.deleteIfExists(file);
@@ -586,8 +459,8 @@ public class RangeLoadingTest {
     public void rangeRequestsOffDownloadsFirst() throws Exception {
         byte[] bytes = resource("/updater/R&D-05-Carbon.pdf");
         assertRendersAsLocal(bytes, UrlLoadOptions.builder().rangeRequests(false).build(), 1);
-        assertEquals(1, requests.get());
-        assertEquals(bytes.length, bytesServed.get());
+        assertEquals(1, server.requestCount());
+        assertEquals(bytes.length, server.bytesServed());
     }
 
     @Test
@@ -612,7 +485,8 @@ public class RangeLoadingTest {
         for (int offset : offsets) pdf.append(String.format("%010d 00000 n \n", offset));
         pdf.append("trailer\n<< /Size ").append(objects.length + 1).append(" /Root 1 0 R >>\nstartxref\n")
                 .append(xref).append("\n%%EOF\n");
-        served = pdf.toString().getBytes(StandardCharsets.ISO_8859_1);
+        byte[] served = pdf.toString().getBytes(StandardCharsets.ISO_8859_1);
+        server.document(served);
 
         Document document = remote(chunks(16 * 1024));
         try {
