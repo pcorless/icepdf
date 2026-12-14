@@ -39,7 +39,10 @@ public final class FetchStats {
         OBJECT,
         /** A stream or another range of known length, and what reads ahead of it. */
         STREAM,
-        /** A page's dictionary fetched ahead ({@link PageTree#prefetchPages()}). */
+        /**
+         * Fetched ahead: every page's dictionary ({@link PageTree#prefetchPages()}), or what a page draws with
+         * ({@link PageTree#prefetchPage(int)}).
+         */
         PREFETCH,
         /** Everything still missing: saving, signature digests, rebuilding a damaged file's index. */
         WHOLE_FILE

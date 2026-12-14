@@ -434,6 +434,7 @@ public final class TileRenderer {
                               RegionPainter painter, Runnable onNothingToPaint) {
         try {
             Page page = doc.getPageTree().getPage(pageIndex);
+            prefetch(doc, page, pageIndex);
             page.init();
             BufferedImage scratch = new BufferedImage(region.width(), region.height(),
                     BufferedImage.TYPE_INT_ARGB_PRE);
@@ -487,9 +488,20 @@ public final class TileRenderer {
         return false;
     }
 
+    /**
+     * A remote document's page not drawn yet: fetch what it draws with first, a level at a time in parallel, rather
+     * than one object at a time as drawing finds them (GH-707). Nothing for a local document or a page already read.
+     */
+    private static void prefetch(Document doc, Page page, int pageIndex) {
+        if (page != null && !page.isInitiated() && !doc.isFullyLoaded()) {
+            doc.getPageTree().prefetchPage(pageIndex);
+        }
+    }
+
     private void renderPreview(Document doc, Job job, CacheKey.Preview key, int longSide) {
         try {
             Page page = doc.getPageTree().getPage(key.pageIndex());
+            prefetch(doc, page, key.pageIndex());
             page.init();
             float zoom = previewZoom(page, key.boundary(), longSide);
             PDimension size = page.getSize(key.boundary(), 0f, zoom);

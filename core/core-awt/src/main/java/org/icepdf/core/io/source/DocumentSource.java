@@ -17,6 +17,8 @@ package org.icepdf.core.io.source;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * The bytes of the document being read, and the lock that guards replacing them.
@@ -116,6 +118,22 @@ public final class DocumentSource {
                 shifted[i] = positions[i] < 0 ? -1 : (int) Math.min(Integer.MAX_VALUE, base + positions[i]);
             }
             cache.prefetch(shifted);
+        }
+    }
+
+    /**
+     * Fetches these buffer ranges ({@code [start, end)}) whole, in parallel, for a range source; see
+     * {@link RangeCache#prefetchRanges}.
+     */
+    public void prefetchRanges(List<int[]> ranges) {
+        RangeCache cache = rangeCache;
+        if (cache != null && !cache.isComplete()) {
+            List<int[]> shifted = new ArrayList<>(ranges.size());
+            for (int[] range : ranges) {
+                shifted.add(new int[]{(int) Math.min(Integer.MAX_VALUE, base + range[0]),
+                        (int) Math.min(Integer.MAX_VALUE, (long) base + range[1])});
+            }
+            cache.prefetchRanges(shifted);
         }
     }
 

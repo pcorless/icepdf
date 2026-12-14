@@ -392,6 +392,29 @@ public class RangeCacheTest {
         }
     }
 
+    /** GH-707: ranges known whole are fetched whole; ones close together share a request, and the rest are clipped. */
+    @Test
+    public void prefetchedRangesComeWholeAndCloseOnesTogether() throws IOException {
+        byte[] data = randomBytes(40_000);
+        ArrayFetcher fetcher = new ArrayFetcher(data, 1024);
+        RangeCache cache = cache(fetcher, 4);
+        try {
+            cache.prefetchRanges(List.of(new int[]{1000, 3000}, new int[]{3500, 9000}, new int[]{30_000, 50_000},
+                    new int[]{-5, 0}));
+            assertEquals(2, fetcher.requests.get(), "the first two share a request; the last is clipped");
+            int before = fetcher.requests.get();
+            cache.ensure(1000, 8000);
+            cache.ensure(30_000, 10_000);
+            assertEquals(before, fetcher.requests.get(), "nothing more to fetch for them");
+            assertSame(data, cache.getBuffer(), 1000, 9000);
+            assertSame(data, cache.getBuffer(), 30_000, 40_000);
+            assertTrue(cache.stats().getRecentRequests().stream()
+                    .allMatch(r -> r.getInitiator() == FetchStats.Initiator.PREFETCH));
+        } finally {
+            cache.close();
+        }
+    }
+
     /** GH-723: the tail fetched on opening starts anywhere; only the blocks it covers whole are kept. */
     @Test
     public void aSeededTailKeepsTheWholeBlocksItCovers() throws IOException {

@@ -466,6 +466,61 @@ public class PageTree extends Dictionary {
     }
 
     /**
+     * For a document still being fetched ({@link Document#setUrl(java.net.URL, UrlLoadOptions)}), reads what a page
+     * draws with ahead of drawing it: its content streams and resources, the fonts, images and forms they name, and
+     * what those use in turn, a level at a time with every object of a level fetched in parallel. Drawing would find
+     * the same objects one after another, each a round trip of its own; call this when a page is about to be shown,
+     * such as on going to it. Its annotations' appearances come too, but not what they or the page link to.
+     * An interrupt stops it between levels. For any other document it does nothing.
+     *
+     * @param pageIndex zero-based index of the page
+     * @since 8.1
+     */
+    public void prefetchPage(int pageIndex) {
+        if (library.getDocumentSource().isComplete() || pageIndex < 0) {
+            return;
+        }
+        if (!inited) {
+            init();
+        }
+        Page page = getPagePotentiallyNotInitedByRecursiveIndex(pageIndex);
+        if (page == null) {
+            return;
+        }
+        PagePrefetch.prefetch(library, page, inheritedResources(page));
+    }
+
+    /**
+     * @return the resources a page without its own takes from the nearest node above it that has them, or null
+     */
+    private Object inheritedResources(Page page) {
+        if (page.getEntries().containsKey(RESOURCES_KEY)) {
+            return null;
+        }
+        DictionaryEntries node = page.getEntries();
+        Set<Object> visited = new HashSet<>();
+        for (int depth = 0; depth < 64; depth++) {
+            Object parent = node.get(Page.PARENT_KEY);
+            if (parent == null || !visited.add(parent)) {
+                return null;
+            }
+            Object resolved = library.getObject(parent);
+            if (resolved instanceof Dictionary) {
+                node = ((Dictionary) resolved).getEntries();
+            } else if (resolved instanceof DictionaryEntries) {
+                node = (DictionaryEntries) resolved;
+            } else {
+                return null;
+            }
+            Object resources = node.get(RESOURCES_KEY);
+            if (resources != null) {
+                return resources;
+            }
+        }
+        return null;
+    }
+
+    /**
      * One node's direct kids, as read by one {@link #init()}.
      */
     private static final class Kids {

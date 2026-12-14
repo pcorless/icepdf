@@ -33,6 +33,7 @@ import org.icepdf.core.pobjects.graphics.images.references.ImagePool;
 import org.icepdf.core.pobjects.security.JceProvider;
 import org.icepdf.core.pobjects.security.SecurityManager;
 import org.icepdf.core.pobjects.structure.CrossReference;
+import org.icepdf.core.pobjects.structure.CrossReferenceBase;
 import org.icepdf.core.pobjects.structure.CrossReferenceCompressedEntry;
 import org.icepdf.core.pobjects.structure.CrossReferenceEntry;
 import org.icepdf.core.pobjects.structure.CrossReferenceRoot;
@@ -54,6 +55,7 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.*;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -127,6 +129,9 @@ public class Library {
     private final ThreadLocal<Boolean> rebuildingCrossReference = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
     private CrossReferenceRoot crossReferenceRoot;
+    // where each object starts (see objectStarts), and the index they were read from
+    private volatile int[] objectStarts;
+    private volatile CrossReferenceRoot objectStartsRoot;
 
     private final ObjectLoader objectLoader;
 
@@ -651,6 +656,78 @@ public class Library {
             }
         }
         documentSource.prefetch(Arrays.copyOf(offsets, count));
+    }
+
+    /**
+     * Fetches these objects whole in parallel, for a document still being fetched (GH-707): each from its start to
+     * the next object's start in the cross-reference, which is where it ends, so an object and its stream arrive
+     * in one request rather than its dictionary first and then its stream. An object in an object stream brings
+     * the whole stream. For any other document it does nothing.
+     *
+     * @param references objects about to be read
+     */
+    public void prefetchWholeObjects(Collection<Reference> references) {
+        if (documentSource.isComplete() || references.isEmpty() || crossReferenceRoot == null) {
+            return;
+        }
+        int[] starts = objectStarts();
+        int length = documentSource.getBuffer().capacity();
+        List<int[]> ranges = new ArrayList<>(references.size());
+        Set<Reference> streams = new HashSet<>();
+        for (Reference reference : references) {
+            CrossReferenceEntry entry = findEntry(reference);
+            if (entry instanceof CrossReferenceCompressedEntry) {
+                Reference stream = ((CrossReferenceCompressedEntry) entry).getObjectNumberOfContainingObjectStream();
+                entry = streams.add(stream) ? findEntry(stream) : null;
+            }
+            if (entry instanceof CrossReferenceUsedEntry) {
+                int start = ((CrossReferenceUsedEntry) entry).getFilePositionOfObject();
+                if (start < 0 || start >= length) {
+                    continue;
+                }
+                // the first start after this one; past the last object, the end of the file
+                int next = Arrays.binarySearch(starts, start + 1);
+                next = next >= 0 ? next : -next - 1;
+                long end = next < starts.length ? starts[next] : length;
+                // a damaged or sparse table can leave a long gap: past this much, the rest is read when parsed
+                ranges.add(new int[]{start, (int) Math.min(end, (long) start + MAX_WHOLE_OBJECT)});
+            }
+        }
+        documentSource.prefetchRanges(ranges);
+    }
+
+    /** The most {@link #prefetchWholeObjects} fetches for one object ahead of reading it. */
+    static final int MAX_WHOLE_OBJECT = 8 * 1024 * 1024;
+
+    /**
+     * @return where every object and cross-reference section starts, in every revision, sorted: an object ends
+     * where the next of these begins
+     */
+    private int[] objectStarts() {
+        CrossReferenceRoot root = crossReferenceRoot;
+        int[] starts = objectStarts;
+        if (starts != null && objectStartsRoot == root) {
+            return starts;
+        }
+        TreeSet<Integer> found = new TreeSet<>();
+        try {
+            for (CrossReference crossReference : root.getCrossReferences()) {
+                if (crossReference instanceof CrossReferenceBase) {
+                    found.add(((CrossReferenceBase) crossReference).getXrefStartPos());
+                }
+                for (CrossReferenceEntry entry : crossReference.getEntries().values()) {
+                    if (entry instanceof CrossReferenceUsedEntry) {
+                        found.add(((CrossReferenceUsedEntry) entry).getFilePositionOfObject());
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            logger.log(Level.FINE, "Cross-reference read for object extents failed", e);
+        }
+        starts = found.stream().mapToInt(Integer::intValue).filter(i -> i > 0).toArray();
+        objectStarts = starts;
+        objectStartsRoot = root;
+        return starts;
     }
 
     private CrossReferenceEntry findEntry(Reference reference) {
