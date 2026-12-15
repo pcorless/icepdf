@@ -65,39 +65,83 @@ public class ByteBufferUtil {
         return Integer.parseInt(new String(number, StandardCharsets.ISO_8859_1));
     }
 
+    /**
+     * Finds the last occurrence of {@code stingBytes} lying wholly in {@code [end, start)}, scanning back from
+     * {@code start}.
+     *
+     * @return where it starts, with the buffer's position left there; {@code start}, with the position there,
+     * when there's none
+     */
     public static int findReverseString(ByteBuffer byteBuffer, int start, int end, final byte[] stingBytes) {
-        int matchLength = stingBytes.length - 1;
-        int matchPosition = matchLength;
-        byteBuffer.position(start);
-        for (int i = start - 1; i >= end; i--) {
-            if (byteBuffer.get(i) == stingBytes[matchPosition]) {
-                if (matchPosition == 0) {
-                    byteBuffer.position(i);
-                    break;
-                }
-                matchPosition--;
-            } else {
-                matchPosition = matchLength;
-            }
-        }
+        int at = lastIndexOf(byteBuffer, Math.max(0, end), start, stingBytes);
+        byteBuffer.position(at >= 0 ? at : start);
         return byteBuffer.position();
     }
 
+    /**
+     * Finds {@code stingBytes} from the buffer's position on.
+     *
+     * @return true when found, with the position left just past it; false, with the position at the limit,
+     * when it isn't there whole
+     */
     public static boolean findString(ByteBuffer byteBuffer, final byte[] stingBytes) {
-        int matchPosition = 0;
-        int matchLength = stingBytes.length - 1;
-        while (byteBuffer.hasRemaining()) {
-            byte byteChar = byteBuffer.get();
-            if (byteChar == stingBytes[matchPosition]) {
-                if (matchPosition == matchLength) {
-                    break;
-                }
-                matchPosition++;
-            } else {
-                matchPosition = 0;
-            }
+        int at = indexOf(byteBuffer, byteBuffer.position(), byteBuffer.limit(), stingBytes);
+        if (at < 0) {
+            byteBuffer.position(byteBuffer.limit());
+            return false;
         }
-        return matchPosition == matchLength;
+        byteBuffer.position(at + stingBytes.length);
+        return true;
+    }
+
+    /**
+     * @return where the first occurrence of {@code pattern} lying wholly in {@code [from, to)} starts, or -1;
+     * reads with absolute gets, leaving the buffer's position alone
+     */
+    public static int indexOf(ByteBuffer byteBuffer, int from, int to, byte[] pattern) {
+        int n = pattern.length;
+        if (n == 0) {
+            return from <= to ? from : -1;
+        }
+        byte first = pattern[0];
+        outer:
+        for (int i = Math.max(0, from), last = to - n; i <= last; i++) {
+            if (byteBuffer.get(i) != first) {
+                continue;
+            }
+            for (int j = 1; j < n; j++) {
+                if (byteBuffer.get(i + j) != pattern[j]) {
+                    continue outer;
+                }
+            }
+            return i;
+        }
+        return -1;
+    }
+
+    /**
+     * @return where the last occurrence of {@code pattern} lying wholly in {@code [from, to)} starts, or -1;
+     * reads with absolute gets, leaving the buffer's position alone
+     */
+    public static int lastIndexOf(ByteBuffer byteBuffer, int from, int to, byte[] pattern) {
+        int n = pattern.length;
+        if (n == 0) {
+            return from <= to ? to : -1;
+        }
+        byte first = pattern[0];
+        outer:
+        for (int i = to - n, start = Math.max(0, from); i >= start; i--) {
+            if (byteBuffer.get(i) != first) {
+                continue;
+            }
+            for (int j = 1; j < n; j++) {
+                if (byteBuffer.get(i + j) != pattern[j]) {
+                    continue outer;
+                }
+            }
+            return i;
+        }
+        return -1;
     }
 
     public static String stringFromBuffer(ByteBuffer buf, Charset charset) {
