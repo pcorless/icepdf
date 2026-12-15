@@ -242,20 +242,38 @@ public final class RangeCache {
      * {@code status} at {@code endNanos} ({@link System#nanoTime()}). The document's clock starts at its start.
      */
     public void seed(byte[] bytes, long startNanos, long endNanos, int status) {
+        seed(0, bytes, startNanos, endNanos, status);
+    }
+
+    /**
+     * {@link #seed(byte[], long, long, int)} for bytes starting at {@code from}, such as the document's tail
+     * fetched alongside its first chunk. Only the blocks they cover whole count, and a last block that ends the
+     * document.
+     */
+    public void seed(long from, byte[] bytes, long startNanos, long endNanos, int status) {
+        if (from < 0 || from >= length) {
+            return;
+        }
         originNanos = Math.min(originNanos, startNanos);
-        LogEntry entry = new LogEntry(requests.incrementAndGet(), startNanos, 0, bytes.length, Initiator.OPEN,
+        LogEntry entry = new LogEntry(requests.incrementAndGet(), startNanos, from, bytes.length, Initiator.OPEN,
                 Thread.currentThread().getName());
         entry.attempt.status = status;
         entry.endNanos = endNanos;
         record(entry);
-        int count = Math.min(bytes.length, length);
-        ByteBuffer target = mapped.duplicate();
-        target.put(bytes, 0, count);
-        int blocks = count == length ? blockCount : count / blockSize;
-        bytesFetched.addAndGet(count);
-        if (blocks > 0) {
-            finish(new int[]{0, blocks - 1}, null);
+        int start = (int) from;
+        int end = (int) Math.min(length, from + bytes.length);
+        bytesFetched.addAndGet(end - start);
+        int first = (start + blockSize - 1) / blockSize;
+        int last = end == length ? blockCount - 1 : end / blockSize - 1;
+        if (first > last) {
+            return;
         }
+        int blockStart = first * blockSize;
+        int blockEnd = (int) Math.min(length, (long) (last + 1) * blockSize);
+        ByteBuffer target = mapped.duplicate();
+        target.position(blockStart);
+        target.put(bytes, blockStart - start, blockEnd - blockStart);
+        finish(new int[]{first, last}, null);
     }
 
     /**

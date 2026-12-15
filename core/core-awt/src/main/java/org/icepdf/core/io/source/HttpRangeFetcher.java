@@ -45,6 +45,7 @@ import java.util.regex.Pattern;
  * {@link #open} asks for the first chunk with a {@code Range} header. A {@code 206 Partial Content} answer with a
  * {@code Content-Range} total, and no transfer compression, makes a range fetcher; anything else means the server
  * can't serve ranges, and the answer is read to the end as the whole document instead, so no request is wasted.
+ * {@link #fetchTail} asks for the end of the file at the same time.
  */
 public final class HttpRangeFetcher implements RangeFetcher {
 
@@ -138,6 +139,72 @@ public final class HttpRangeFetcher implements RangeFetcher {
             return new Opened(null, null, response.body());
         }
         throw new IOException("HTTP " + status + " for " + uri);
+    }
+
+    /** The document's last bytes, as {@link #fetchTail} found them. */
+    public static final class Tail {
+        private final long from;
+        private final long total;
+        private final byte[] bytes;
+
+        private Tail(long from, long total, byte[] bytes) {
+            this.from = from;
+            this.total = total;
+            this.bytes = bytes;
+        }
+
+        /** @return the offset of the first byte */
+        public long getFrom() {
+            return from;
+        }
+
+        /** @return the document's length, as the answer gave it */
+        public long getTotal() {
+            return total;
+        }
+
+        public byte[] getBytes() {
+            return bytes;
+        }
+    }
+
+    /**
+     * Asks for the last {@code size} bytes of the document with a suffix range ({@code bytes=-size}), to send
+     * alongside {@link #open}: the parser reads the end of the file next, for {@code startxref}, the trailer and
+     * usually the cross-reference, so asking for it at once saves a round trip (GH-723).
+     * <p>
+     * Best effort: anything but a well-formed {@code 206} for the end of the file gives null, and the bytes are
+     * fetched later as they would have been. A server that ignores ranges would answer with the whole document,
+     * so a {@code 2xx} that isn't a {@code 206} is refused before its body is read: the document isn't sent twice.
+     *
+     * @return the tail, or null when there's none to use
+     */
+    public static Tail fetchTail(HttpClient client, URI uri, Map<String, String> headers, Duration requestTimeout,
+                                 int size) {
+        try {
+            HttpResponse<byte[]> response = send(client, new Endpoint(uri, headers), requestTimeout,
+                    "bytes=-" + size, new BoundedBody(status -> status == 206 ? size
+                            : status >= 200 && status < 300 ? 0 : BoundedBody.MAX_OTHER));
+            boolean encoded = response.headers().firstValue("Content-Encoding")
+                    .map(v -> !v.equalsIgnoreCase("identity")).orElse(false);
+            if (response.statusCode() != 206 || encoded) {
+                return null;
+            }
+            Matcher m = response.headers().firstValue("Content-Range").map(CONTENT_RANGE::matcher).orElse(null);
+            if (m == null || !m.matches()) {
+                return null;
+            }
+            long from = Long.parseLong(m.group(1));
+            long last = Long.parseLong(m.group(2));
+            long total = Long.parseLong(m.group(3));
+            byte[] bytes = response.body();
+            if (last != total - 1 || from > last || bytes.length != last - from + 1) {
+                return null;
+            }
+            return new Tail(from, total, bytes);
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
     }
 
     /**
