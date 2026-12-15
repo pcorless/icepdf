@@ -1,0 +1,27 @@
+description = 'icepdf test support: an HTTP range server for tests and corpus runs (GH-725); never published'
+
+apply plugin: 'application'
+
+application {
+    mainClass = 'org.icepdf.test.http.RangeTestServer'
+}
+
+// serve a folder of PDFs over a slow link, for the viewer's Open URL:
+//   ./gradlew :core:core-test-support:rangeServer --args="~/dev/pdf-qa --latency 300"
+tasks.register('rangeServer', JavaExec) {
+    group = 'application'
+    description = 'Serves a folder of PDFs with byte ranges, latency and bandwidth limits (see RangeTestServer.main).'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'org.icepdf.test.http.RangeTestServer'
+    standardInput = System.in
+}
+
+dependencies {
+    testImplementation(platform("org.junit:junit-bom:${JUNIT_BOM_VERSION}"))
+    testImplementation('org.junit.jupiter:junit-jupiter')
+    testRuntimeOnly('org.junit.platform:junit-platform-launcher')
+}
+
+test {
+    useJUnitPlatform()
+}

@@ -59,6 +59,13 @@
             <version>2.1</version>
             <scope>test</scope>
         </dependency>
+        <!-- the HTTP range server for the Open URL and network tab tests (GH-725) -->
+        <dependency>
+            <groupId>com.github.pcorless.icepdf</groupId>
+            <artifactId>icepdf-test-support</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>

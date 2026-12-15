@@ -138,6 +138,8 @@ dependencies {
     // RasterBench only (test source set, never shipped) -- see PROVENANCE.md
     testImplementation 'org.jfree:org.jfree.fxgraphics2d:2.1'
     testImplementation "org.openjfx:javafx-swing:${javafx.version}"
+    // the HTTP range server for the Open URL and network tab tests (GH-725)
+    testImplementation project(':core:core-test-support')
     // tests
     testImplementation(platform("org.junit:junit-bom:${JUNIT_BOM_VERSION}"))
     testImplementation('org.junit.jupiter:junit-jupiter')

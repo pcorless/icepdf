@@ -21,6 +21,8 @@ dependencies {
     testImplementation(platform("org.junit:junit-bom:${JUNIT_BOM_VERSION}"))
     testImplementation('org.junit.jupiter:junit-jupiter')
     testRuntimeOnly('org.junit.platform:junit-platform-launcher')
+    // test only: the HTTP range server for the range-loading tests (GH-725)
+    testImplementation project(':core:core-test-support')
     // test only: CCITTFaxDecoderTest checks icepdf's fax decoder against TwelveMonkeys' (GH-240)
     testImplementation 'com.twelvemonkeys.imageio:imageio-tiff:' + "${MONKEY_VERSION}"
 }
