@@ -18,11 +18,9 @@ package org.icepdf.core.pobjects;
 import org.icepdf.core.SecurityCallback;
 import org.icepdf.core.application.ProductInfo;
 import org.icepdf.core.exceptions.PDFSecurityException;
-import org.icepdf.core.io.source.HttpRangeFetcher;
+import org.icepdf.core.io.source.HttpDocumentOpener;
 import org.icepdf.core.io.source.RangeCache;
 import org.icepdf.core.io.source.RangeFetchException;
-import org.icepdf.core.io.source.RangeFetcher;
-import org.icepdf.core.io.source.ThrottledLink;
 import org.icepdf.core.pobjects.acroform.FieldDictionary;
 import org.icepdf.core.pobjects.acroform.InteractiveForm;
 import org.icepdf.core.pobjects.annotations.AbstractWidgetAnnotation;
@@ -46,10 +44,7 @@ import org.icepdf.core.util.updater.modifiers.PageRemovalModifier;
 import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.*;
-import java.net.URI;
-import java.net.URISyntaxException;
 import java.net.URL;
-import java.net.http.HttpClient;
 import java.net.URLConnection;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -57,11 +52,7 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -85,9 +76,6 @@ import java.util.logging.Logger;
  * @since 1.0
  */
 public class Document {
-
-    // bytes a range source fetches from the end of the file on opening: Trailer looks up to 32000 back for startxref
-    private static final int TAIL_FETCH = 64 * 1024;
 
     private static final Logger logger =
             Logger.getLogger(Document.class.getName());
@@ -332,11 +320,6 @@ public class Document {
         }
     }
 
-    private static boolean isHttp(URL url) {
-        String scheme = url.getProtocol().toLowerCase(Locale.ROOT);
-        return scheme.equals("http") || scheme.equals("https");
-    }
-
     /**
      * Load a PDF file from the given URL, as {@link UrlLoadOptions} says (GH-662).  With range requests on, an
      * {@code http} or {@code https} document is fetched as it's read rather than downloaded first: opening it
@@ -353,110 +336,16 @@ public class Document {
      */
     public void setUrl(URL url, UrlLoadOptions options)
             throws PDFSecurityException, IOException {
-        if (!isHttp(url)) {
+        if (!HttpDocumentOpener.isHttp(url)) {
             setUrlByConnection(url);
             return;
         }
-        HttpClient client = options.getHttpClient();
-        if (client == null) {
-            // redirects are followed by HttpRangeFetcher, which drops the caller's headers on leaving their origin
-            HttpClient.Builder builder = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER);
-            if (options.getConnectTimeout() != null) {
-                builder.connectTimeout(options.getConnectTimeout());
-            }
-            client = builder.build();
-        }
-        URI uri;
-        try {
-            uri = url.toURI();
-        } catch (URISyntaxException e) {
-            throw new IOException("Not a valid URI: " + url, e);
-        }
-        ThrottledLink link = options.getThrottle() != null ? new ThrottledLink(options.getThrottle()) : null;
-        if (!options.isRangeRequests()) {
-            byte[] whole = HttpRangeFetcher.fetchAll(client, uri, options.getHeaders(), options.getRequestTimeout());
-            if (link != null) {
-                link.transfer(whole.length);
-            }
+        HttpDocumentOpener.Fetched fetched = HttpDocumentOpener.open(url, options);
+        if (fetched.getWholeDocument() != null) {
+            byte[] whole = fetched.getWholeDocument();
             setByteArray(whole, 0, whole.length, url.toString());
-            return;
-        }
-        long sent = System.nanoTime();
-        // the end of the file is read next (startxref, the trailer, the cross-reference, see setRangeCache): ask
-        // for it now too, rather than once the first chunk is in
-        CompletableFuture<TailFetch> tail = fetchTail(client, uri, options, link);
-        HttpRangeFetcher.Opened opened = HttpRangeFetcher.open(client, uri, options.getHeaders(),
-                options.getRequestTimeout(), options.getChunkSize());
-        if (opened.getWholeDocument() != null) {
-            tail.cancel(false);
-            byte[] whole = opened.getWholeDocument();
-            if (link != null) {
-                link.transfer(whole.length);
-            }
-            setByteArray(whole, 0, whole.length, url.toString());
-            return;
-        }
-        if (link != null) {
-            link.transfer(opened.getFirstChunk().length);
-        }
-        RangeFetcher fetcher = link != null ? link.wrap(opened.getFetcher()) : opened.getFetcher();
-        RangeCache cache = new RangeCache(fetcher, options.getChunkSize(), options.getBlockSize(),
-                options.getProbeSize(), options.getMaxConcurrentRequests());
-        cache.seed(opened.getFirstChunk(), sent, System.nanoTime(), 206);
-        TailFetch fetched = joinTail(tail);
-        if (fetched != null && !cache.isComplete() && fetched.tail.getTotal() == cache.length()) {
-            cache.seed(fetched.tail.getFrom(), fetched.tail.getBytes(), fetched.startNanos, fetched.endNanos, 206);
-        }
-        setRangeCache(cache, url.toString());
-    }
-
-    /** A tail fetched by {@link #fetchTail}, and when. */
-    private static final class TailFetch {
-        final HttpRangeFetcher.Tail tail;
-        final long startNanos;
-        final long endNanos;
-
-        TailFetch(HttpRangeFetcher.Tail tail, long startNanos, long endNanos) {
-            this.tail = tail;
-            this.startNanos = startNanos;
-            this.endNanos = endNanos;
-        }
-    }
-
-    /**
-     * Sends {@link HttpRangeFetcher#fetchTail} on a thread of its own, to be answered while the first chunk is.
-     */
-    private static CompletableFuture<TailFetch> fetchTail(HttpClient client, URI uri, UrlLoadOptions options,
-                                                          ThrottledLink link) {
-        return CompletableFuture.supplyAsync(() -> {
-            long start = System.nanoTime();
-            // a block more than setRangeCache reads, so the block its range starts in is whole too
-            HttpRangeFetcher.Tail tail = HttpRangeFetcher.fetchTail(client, uri, options.getHeaders(),
-                    options.getRequestTimeout(), TAIL_FETCH + options.getBlockSize());
-            if (tail == null) {
-                return null;
-            }
-            if (link != null) {
-                link.transfer(tail.getBytes().length);
-            }
-            return new TailFetch(tail, start, System.nanoTime());
-        }, task -> {
-            Thread thread = new Thread(task, "icepdf-url-tail");
-            thread.setDaemon(true);
-            thread.start();
-        });
-    }
-
-    /**
-     * @return the tail, or null when it failed: it's only a head start, the parser fetches what it needs anyway
-     */
-    private static TailFetch joinTail(CompletableFuture<TailFetch> tail) {
-        try {
-            // join() doesn't heed interrupts: like every network wait here, see Uninterruptibly
-            return tail.join();
-        } catch (CompletionException | CancellationException e) {
-            logger.log(Level.FINE, "Tail of the document not fetched ahead", e);
-            return null;
+        } else {
+            setRangeCache(fetched.getRangeCache(), url.toString());
         }
     }
 
@@ -516,7 +405,8 @@ public class Document {
         try {
             // the header, and the end of the file: startxref and, usually, the cross-reference itself
             cache.ensure(0, 8 * 1024, FetchStats.Initiator.OPEN);
-            cache.ensure(cache.length() - TAIL_FETCH, TAIL_FETCH, FetchStats.Initiator.OPEN);
+            int tail = HttpDocumentOpener.TAIL_FETCH;
+            cache.ensure(cache.length() - tail, tail, FetchStats.Initiator.OPEN);
             documentByteBuffer = cache.getBuffer();
             setInputStream(documentByteBuffer);
         } catch (Exception e) {
