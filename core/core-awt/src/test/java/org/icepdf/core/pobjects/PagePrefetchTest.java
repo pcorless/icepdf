@@ -15,6 +15,7 @@
  */
 package org.icepdf.core.pobjects;
 
+import org.icepdf.core.io.source.HintTables;
 import org.icepdf.core.util.GraphicsRenderingHints;
 import org.icepdf.core.util.Library;
 import org.icepdf.test.http.RangeTestServer;
@@ -339,6 +340,100 @@ public class PagePrefetchTest {
             assertTrue(remote.getNumberOfPages() > 0);
             assertTrue(server.ranges().stream().noneMatch(r -> r.startsWith("bytes=65536-")),
                     "no first-page section fetched: " + server.ranges());
+        } finally {
+            remote.dispose();
+        }
+    }
+
+    /**
+     * A linearized file's hints say where a page's objects are, and the shared objects it uses: they're asked for
+     * at once, a few requests in all, and are then there to read.
+     */
+    @Test
+    public void theHintsBringThePageAndItsSharedObjectsAtOnce() throws Exception {
+        byte[] bytes = resource(MANUAL);
+        Document remote = remote(bytes, UrlLoadOptions.defaults());
+        try {
+            Library library = remote.getCatalog().getLibrary();
+            HintTables hints = library.getHintTables();
+            assertNotNull(hints);
+            int page = 100;
+            List<long[]> wanted = new ArrayList<>();
+            wanted.add(new long[]{hints.getPageStart(page), hints.getPageLength(page)});
+            Set<Integer> groups = new HashSet<>();
+            for (int group : hints.getPageSharedGroups(page)) {
+                if (hints.getGroupStart(group) >= 0 && groups.add(group)) {
+                    wanted.add(new long[]{hints.getGroupStart(group), hints.getGroupLength(group)});
+                }
+            }
+            assertTrue(wanted.size() > 3, "the page uses shared objects: " + wanted.size());
+            server.resetLog();
+            assertTrue(PagePrefetch.prefetchHinted(library, page));
+            int requests = server.requestCount();
+            assertTrue(requests > 0 && requests < wanted.size(), "close ranges share requests: " + requests
+                    + " for " + wanted.size() + " ranges, " + server.ranges());
+            server.resetLog();
+            for (long[] range : wanted) {
+                library.getDocumentSource().ensure(range[0], range[1]);
+            }
+            assertEquals(0, server.requestCount(), "all there: " + server.ranges());
+            // the walk still finds what the hints leave out; after it, drawing waits on nothing
+            remote.getPageTree().prefetchPage(page);
+            server.resetLog();
+            BufferedImage drawn = render(remote, page);
+            assertEquals(0, server.requestCount(), "drawn without waiting: " + server.ranges());
+            Document local = local(bytes);
+            try {
+                assertSameImage(render(local, page), drawn, "page " + page);
+            } finally {
+                local.dispose();
+            }
+        } finally {
+            remote.dispose();
+        }
+    }
+
+    @Test
+    public void withoutHintsNothingIsFetchedByThem() throws Exception {
+        Document plain = remote(pdf(new String[]{
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>"}), UrlLoadOptions.defaults());
+        Document local = local(resource(MANUAL));
+        try {
+            assertNull(plain.getCatalog().getLibrary().getHintTables());
+            assertFalse(PagePrefetch.prefetchHinted(plain.getCatalog().getLibrary(), 0), "not linearized");
+            assertFalse(PagePrefetch.prefetchHinted(local.getCatalog().getLibrary(), 10), "nothing to fetch");
+        } finally {
+            plain.dispose();
+            local.dispose();
+        }
+    }
+
+    /**
+     * Finding a page in a flat tree reads every kid before it, as a kid's page count isn't known until it's read:
+     * those are asked for together rather than one after another.
+     */
+    @Test
+    public void theKidsBeforeAPageAreAskedForTogether() throws Exception {
+        int pages = 30;
+        String[] objects = new String[pages + 2];
+        objects[0] = "<< /Type /Catalog /Pages 2 0 R >>";
+        StringBuilder kids = new StringBuilder();
+        for (int i = 0; i < pages; i++) {
+            kids.append(i + 3).append(" 0 R ");
+            // each page a few blocks long, so each would be a request of its own
+            objects[i + 2] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Pad ("
+                    + "x".repeat(3000) + ") >>";
+        }
+        objects[1] = "<< /Type /Pages /Kids [" + kids + "] /Count " + pages + " >>";
+        byte[] pdf = pdf(objects);
+        Document remote = remote(pdf, smallBlocks());
+        try {
+            assertEquals(pages, remote.getNumberOfPages());
+            server.resetLog();
+            assertNotNull(remote.getPageTree().getPage(25));
+            assertTrue(server.requestCount() <= 3, "the kids came together: " + server.ranges());
         } finally {
             remote.dispose();
         }

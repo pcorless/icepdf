@@ -265,6 +265,22 @@ public class HintTablesTest {
     }
 
     @Test
+    public void aPageIsWhereHintedWhenTheCrossReferenceAgrees() {
+        Object[] stream = hintStream(140, 2);
+        byte[] hints = (byte[]) stream[0];
+        int shared = (int) stream[1];
+        HintTables unchecked = HintTables.read(hints, shared, PARAMETERS, null);
+        assertTrue(unchecked.isPageWhereHinted(0) && unchecked.isPageWhereHinted(1), "nothing to check against");
+        // the first page's object, /O 5, may lie anywhere in its section (250 to 400); page 1 opens with object 1
+        HintTables agrees = HintTables.read(hints, shared, PARAMETERS, number -> number == 5 ? 320 : -1);
+        assertTrue(agrees.isPageWhereHinted(0));
+        assertTrue(agrees.isPageWhereHinted(1), "object 1 not placed: taken as where the table says");
+        HintTables outside = HintTables.read(hints, shared, PARAMETERS, number -> number == 5 ? 600 : -1);
+        assertFalse(outside.isPageWhereHinted(0), "the page object lies outside the first page's section");
+        assertTrue(outside.isPageWhereHinted(1));
+    }
+
+    @Test
     public void aSharedGroupPastTheEndIsDroppedAndThePagesKept() {
         Object[] stream = hintStream(5000, 2);
         HintTables tables = HintTables.read((byte[]) stream[0], (int) stream[1], PARAMETERS, null);

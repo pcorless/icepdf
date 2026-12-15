@@ -24,10 +24,13 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * <p>This class represents a document's page tree which defines the ordering
@@ -46,6 +49,8 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
  * @since 2.0
  */
 public class PageTree extends Dictionary {
+
+    private static final Logger logger = Logger.getLogger(PageTree.class.getName());
 
     public static final Name TYPE = new Name("Pages");
     public static final Name PARENT_KEY = new Name("Parent");
@@ -287,6 +292,33 @@ public class PageTree extends Dictionary {
         return pageOrPage;
     }
 
+    /**
+     * A kid not read yet has no page count, so finding a page reads the kids before it one after another: over a
+     * network, a round trip each. Those it will read are asked for together first (GH-707): as many as there are
+     * before the page, taking each unread kid for one page.
+     */
+    private void prefetchKidsBefore(Kids kids, int globalIndex) {
+        if (library.getDocumentSource().isComplete()) {
+            return;
+        }
+        int[] counts = kids.pageCounts;
+        List<Reference> unread = new ArrayList<>();
+        int soFar = 0;
+        for (int i = 0; i < kids.references.size() && soFar <= globalIndex; i++) {
+            if (counts[i] > 0) {
+                soFar += counts[i];
+            } else {
+                if (kids.references.get(i) instanceof Reference) {
+                    unread.add((Reference) kids.references.get(i));
+                }
+                soFar++;
+            }
+        }
+        if (unread.size() > 1) {
+            library.prefetchWholeObjects(unread);
+        }
+    }
+
     private Page getPagePotentiallyNotInitedByRecursiveIndex(int globalIndex) {
         if (!inited) {
             init();
@@ -295,6 +327,7 @@ public class PageTree extends Dictionary {
         int globalIndexSoFar = 0;
         int numLocalKids = kids.references.size();
         int[] counts = kids.pageCounts;
+        prefetchKidsBefore(kids, globalIndex);
         Object pageOrPages;
         for (int i = 0; i < numLocalKids; i++) {
             if (counts[i] > 0 && globalIndex >= globalIndexSoFar + counts[i]) {
@@ -492,18 +525,11 @@ public class PageTree extends Dictionary {
         if (library.getDocumentSource().isComplete() || pageIndex < 0) {
             return;
         }
-        if (!inited) {
-            init();
-        }
-        Page page = getPagePotentiallyNotInitedByRecursiveIndex(pageIndex);
-        if (page == null) {
-            return;
-        }
         while (!Thread.currentThread().isInterrupted()) {
             CompletableFuture<Boolean> mine = new CompletableFuture<>();
             CompletableFuture<Boolean> other = pagePrefetches.putIfAbsent(pageIndex, mine);
             if (other == null) {
-                walk(page, pageIndex, mine);
+                walk(pageIndex, mine);
                 return;
             }
             try {
@@ -521,11 +547,34 @@ public class PageTree extends Dictionary {
         }
     }
 
-    private void walk(Page page, int pageIndex, CompletableFuture<Boolean> mine) {
+    private void walk(int pageIndex, CompletableFuture<Boolean> mine) {
         boolean done = false;
         try {
             pagePrefetchWalks.incrementAndGet();
-            PagePrefetch.prefetch(library, page, inheritedResources(page));
+            // a linearized file says where the page's objects are: they're asked for now, while the tree is
+            // walked down to the page, and the walk below finds them on their way (GH-707)
+            CompletableFuture<Boolean> hinted = CompletableFuture.supplyAsync(
+                    () -> PagePrefetch.prefetchHinted(library, pageIndex), task -> {
+                        Thread thread = new Thread(task, "icepdf-hinted-prefetch");
+                        thread.setDaemon(true);
+                        thread.start();
+                    });
+            if (!inited) {
+                init();
+            }
+            Page page = getPagePotentiallyNotInitedByRecursiveIndex(pageIndex);
+            if (page != null) {
+                // not waiting for the hinted bytes first: a read of them waits on them only when it gets there,
+                // and what the hints leave out (some writers keep a page's objects in another page's section) is
+                // asked for meanwhile, rather than a round trip later
+                PagePrefetch.prefetch(library, page, inheritedResources(page));
+            }
+            try {
+                // not interruptible, like every network wait: the bytes are on their way
+                hinted.join();
+            } catch (CompletionException e) {
+                logger.log(Level.FINE, "A hinted prefetch failed; the page's objects are found as usual", e);
+            }
             done = !Thread.currentThread().isInterrupted();
         } finally {
             if (!done) {

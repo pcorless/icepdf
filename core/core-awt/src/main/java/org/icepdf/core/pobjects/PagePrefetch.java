@@ -15,6 +15,8 @@
  */
 package org.icepdf.core.pobjects;
 
+import org.icepdf.core.io.source.DocumentSource;
+import org.icepdf.core.io.source.HintTables;
 import org.icepdf.core.io.source.RangeCache;
 import org.icepdf.core.util.Library;
 
@@ -123,6 +125,53 @@ final class PagePrefetch {
             pool.shutdown();
         }
         return read;
+    }
+
+    /** The most {@link #prefetchHinted} fetches for one page: its section and shared groups. */
+    private static final long MAX_HINTED = 32L * 1024 * 1024;
+    // ranges this close share a request: about what a link sends in a round trip
+    private static final int HINTED_MERGE_GAP = 64 * 1024;
+
+    /**
+     * Fetches what a linearized file's hint tables say page {@code pageIndex} is drawn with, at once and in
+     * parallel: the page's own section, and the shared groups it uses (GH-707). A page whose section the
+     * cross-reference puts elsewhere is taken for wrongly hinted ({@link HintTables#isPageWhereHinted}), and only
+     * its shared groups, which are placed by the cross-reference, are fetched. Nothing is fetched past
+     * {@link #MAX_HINTED} in all: the object walk fetches such a page as it would without hints.
+     *
+     * @return true when the hints were used
+     */
+    static boolean prefetchHinted(Library library, int pageIndex) {
+        DocumentSource source = library.getDocumentSource();
+        if (source.isComplete() || pageIndex < 0) {
+            return false;
+        }
+        HintTables hints = library.getHintTables();
+        if (hints == null || pageIndex >= hints.getPageCount()) {
+            return false;
+        }
+        List<int[]> ranges = new ArrayList<>();
+        long total = 0;
+        if (hints.isPageWhereHinted(pageIndex)) {
+            long start = hints.getPageStart(pageIndex);
+            ranges.add(new int[]{(int) start, (int) (start + hints.getPageLength(pageIndex))});
+            total += hints.getPageLength(pageIndex);
+        }
+        Set<Integer> groups = new HashSet<>();
+        for (int group : hints.getPageSharedGroups(pageIndex)) {
+            long start = hints.getGroupStart(group);
+            // a first page's group comes with that page's section, fetched on opening
+            if (start >= 0 && groups.add(group)) {
+                ranges.add(new int[]{(int) start, (int) (start + hints.getGroupLength(group))});
+                total += hints.getGroupLength(group);
+            }
+        }
+        if (ranges.isEmpty() || total > MAX_HINTED) {
+            return false;
+        }
+        // the shared groups lie close together: the bytes between them cost less than another round trip
+        source.prefetchRanges(ranges, HINTED_MERGE_GAP);
+        return true;
     }
 
     private static Object read(Library library, Reference reference) {
