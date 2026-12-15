@@ -718,68 +718,6 @@ public class Library {
         return tables instanceof HintTables ? (HintTables) tables : null;
     }
 
-    /**
-     * Fetches what a linearized file's hint tables say page {@code pageIndex} is drawn with, at once and in
-     * parallel: the page's own section, and the shared groups it uses (GH-707). A page whose section the
-     * cross-reference puts elsewhere is taken for wrongly hinted, and only its shared groups, which are placed by
-     * the cross-reference, are fetched. Nothing is fetched past {@link #MAX_HINTED} in all: the object walk
-     * fetches such a page as it would without hints.
-     *
-     * @return true when the hints were used
-     */
-    public boolean prefetchHintedPage(int pageIndex) {
-        if (documentSource.isComplete() || pageIndex < 0) {
-            return false;
-        }
-        HintTables hints = getHintTables();
-        if (hints == null || pageIndex >= hints.getPageCount()) {
-            return false;
-        }
-        List<int[]> ranges = new ArrayList<>();
-        long total = 0;
-        if (pageWhereHinted(hints, pageIndex)) {
-            long start = hints.getPageStart(pageIndex);
-            ranges.add(new int[]{(int) start, (int) (start + hints.getPageLength(pageIndex))});
-            total += hints.getPageLength(pageIndex);
-        }
-        Set<Integer> groups = new HashSet<>();
-        for (int group : hints.getPageSharedGroups(pageIndex)) {
-            long start = hints.getGroupStart(group);
-            // a first page's group comes with that page's section, fetched on opening
-            if (start >= 0 && groups.add(group)) {
-                ranges.add(new int[]{(int) start, (int) (start + hints.getGroupLength(group))});
-                total += hints.getGroupLength(group);
-            }
-        }
-        if (ranges.isEmpty() || total > MAX_HINTED) {
-            return false;
-        }
-        // the shared groups lie close together: the bytes between them cost less than another round trip
-        documentSource.prefetchRanges(ranges, HINTED_MERGE_GAP);
-        return true;
-    }
-
-    /** The cross-reference places the page's first object where the hints start it, or doesn't place it. */
-    private boolean pageWhereHinted(HintTables hints, int pageIndex) {
-        int first = hints.getPageFirstObject(pageIndex);
-        if (first <= 0) {
-            return false;
-        }
-        long offset = HintTablesReader.uncompressedOffset(this, first);
-        long start = hints.getPageStart(pageIndex);
-        if (offset < 0) {
-            return true; // in an object stream: the section is where the table says, as far as can be told
-        }
-        // the first page's object needn't open its section, the others do
-        return pageIndex == 0 ? offset >= start && offset < start + hints.getPageLength(pageIndex)
-                : offset == start;
-    }
-
-    /** The most {@link #prefetchHintedPage} fetches for one page: its section and shared groups. */
-    private static final long MAX_HINTED = 32L * 1024 * 1024;
-    // ranges this close share a request: about what a link sends in a round trip
-    private static final int HINTED_MERGE_GAP = 64 * 1024;
-
     // read and found wanting, as opposed to not read yet (null)
     private static final Object NO_HINT_TABLES = new Object();
 

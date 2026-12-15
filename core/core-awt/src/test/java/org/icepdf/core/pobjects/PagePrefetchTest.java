@@ -368,7 +368,7 @@ public class PagePrefetchTest {
             }
             assertTrue(wanted.size() > 3, "the page uses shared objects: " + wanted.size());
             server.resetLog();
-            assertTrue(library.prefetchHintedPage(page));
+            assertTrue(PagePrefetch.prefetchHinted(library, page));
             int requests = server.requestCount();
             assertTrue(requests > 0 && requests < wanted.size(), "close ranges share requests: " + requests
                     + " for " + wanted.size() + " ranges, " + server.ranges());
@@ -402,8 +402,8 @@ public class PagePrefetchTest {
         Document local = local(resource(MANUAL));
         try {
             assertNull(plain.getCatalog().getLibrary().getHintTables());
-            assertFalse(plain.getCatalog().getLibrary().prefetchHintedPage(0), "not linearized");
-            assertFalse(local.getCatalog().getLibrary().prefetchHintedPage(10), "nothing to fetch");
+            assertFalse(PagePrefetch.prefetchHinted(plain.getCatalog().getLibrary(), 0), "not linearized");
+            assertFalse(PagePrefetch.prefetchHinted(local.getCatalog().getLibrary(), 10), "nothing to fetch");
         } finally {
             plain.dispose();
             local.dispose();

@@ -554,7 +554,7 @@ public class PageTree extends Dictionary {
             // a linearized file says where the page's objects are: they're asked for now, while the tree is
             // walked down to the page, and the walk below finds them on their way (GH-707)
             CompletableFuture<Boolean> hinted = CompletableFuture.supplyAsync(
-                    () -> library.prefetchHintedPage(pageIndex), task -> {
+                    () -> PagePrefetch.prefetchHinted(library, pageIndex), task -> {
                         Thread thread = new Thread(task, "icepdf-hinted-prefetch");
                         thread.setDaemon(true);
                         thread.start();

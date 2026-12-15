@@ -100,7 +100,7 @@ final class HintTablesReader {
     }
 
     /** @return where the cross-reference has object {@code number} 0, or -1 when it's compressed or missing */
-    static long uncompressedOffset(Library library, int number) {
+    private static long uncompressedOffset(Library library, int number) {
         CrossReferenceEntry entry = library.findEntry(new Reference(number, 0));
         return entry instanceof CrossReferenceUsedEntry
                 ? ((CrossReferenceUsedEntry) entry).getFilePositionOfObject() : -1;

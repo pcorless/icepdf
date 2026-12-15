@@ -50,6 +50,8 @@ public final class HintTables {
     private final int[] groupObjectCounts;
     private final int[] groupFirstObjects;
     private final int[] pageFirstObjects;
+    // set by read, once the first page's object is known: whether the cross-reference agrees with each page's start
+    private boolean[] pagesWhereHinted;
 
     private HintTables(long[] pageStarts, long[] pageLengths, int[] pageObjectCounts, int[][] pageSharedGroups,
                        long[] contentOffsets, long[] contentLengths, int firstSharedObject, int sharedFirstPage,
@@ -91,6 +93,7 @@ public final class HintTables {
             HintTables tables = read(hints, sharedOffset, pages, h[0], h[1], fileLength, objectOffset);
             if (tables != null) {
                 tables.pageFirstObjects[0] = parameters.getFirstPageObject();
+                tables.pagesWhereHinted = tables.placePages(objectOffset);
             }
             return tables;
         } catch (IndexOutOfBoundsException | IllegalStateException e) {
@@ -388,6 +391,31 @@ public final class HintTables {
     /** @return the object number of shared group {@code group}'s first object, or -1 for a first page's group */
     public int getGroupFirstObject(int group) {
         return groupFirstObjects[group];
+    }
+
+    /**
+     * @return true when the cross-reference places page {@code page}'s first object where the tables start the
+     * page, or doesn't place it (it's in an object stream, or no lookup was given): its section is where the tables
+     * say, as far as can be told. False for a page the tables have wrong, whose section is then not to be trusted;
+     * its shared groups are placed by the cross-reference regardless.
+     */
+    public boolean isPageWhereHinted(int page) {
+        return pagesWhereHinted[page];
+    }
+
+    private boolean[] placePages(IntToLongFunction objectOffset) {
+        boolean[] placed = new boolean[pageStarts.length];
+        for (int i = 0; i < placed.length; i++) {
+            int first = pageFirstObjects[i];
+            if (first <= 0) {
+                continue;
+            }
+            long offset = objectOffset != null ? objectOffset.applyAsLong(first) : -1;
+            // the first page's object needn't open its section, the others' do
+            placed[i] = offset < 0 || (i == 0 ? offset >= pageStarts[i] && offset < pageStarts[i] + pageLengths[i]
+                    : offset == pageStarts[i]);
+        }
+        return placed;
     }
 
     private static int toInt(long value) {
