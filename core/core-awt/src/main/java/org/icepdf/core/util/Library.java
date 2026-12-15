@@ -18,6 +18,7 @@ package org.icepdf.core.util;
 import org.icepdf.core.SecurityCallback;
 import org.icepdf.core.exceptions.PDFSecurityException;
 import org.icepdf.core.io.source.DocumentSource;
+import org.icepdf.core.io.source.HintTables;
 import org.icepdf.core.io.source.RangeFetchException;
 import org.icepdf.core.pobjects.*;
 import org.icepdf.core.pobjects.acroform.InteractiveForm;
@@ -131,6 +132,8 @@ public class Library {
     private CrossReferenceRoot crossReferenceRoot;
     // where each object starts (see objectStarts), and the index they were read from
     private volatile int[] objectStarts;
+    // the hint tables (a HintTables, or NO_HINT_TABLES once read and found wanting), see getHintTables
+    private volatile Object hintTables;
     private volatile CrossReferenceRoot objectStartsRoot;
 
     private final ObjectLoader objectLoader;
@@ -361,7 +364,7 @@ public class Library {
     }
 
     /** " (origin)" for log messages, or "" when the document's origin isn't known. */
-    private String originSuffix() {
+    String originSuffix() {
         return fileOrigin != null ? " (" + fileOrigin + ")" : "";
     }
 
@@ -696,6 +699,28 @@ public class Library {
         documentSource.prefetchRanges(ranges);
     }
 
+    /**
+     * @return a linearized file's hint tables (GH-707), or null for a file that isn't linearized, was changed
+     * after it was (its length isn't {@code /L}), or whose tables can't be read or don't hold together. Read
+     * once, on first use.
+     */
+    public HintTables getHintTables() {
+        Object tables = hintTables;
+        if (tables == null) {
+            synchronized (this) {
+                tables = hintTables;
+                if (tables == null) {
+                    tables = HintTablesReader.read(this);
+                    hintTables = tables != null ? tables : NO_HINT_TABLES;
+                }
+            }
+        }
+        return tables instanceof HintTables ? (HintTables) tables : null;
+    }
+
+    // read and found wanting, as opposed to not read yet (null)
+    private static final Object NO_HINT_TABLES = new Object();
+
     /** The most {@link #prefetchWholeObjects} fetches for one object ahead of reading it. */
     static final int MAX_WHOLE_OBJECT = 8 * 1024 * 1024;
 
@@ -730,7 +755,7 @@ public class Library {
         return starts;
     }
 
-    private CrossReferenceEntry findEntry(Reference reference) {
+    CrossReferenceEntry findEntry(Reference reference) {
         try {
             for (CrossReference crossReference : crossReferenceRoot.getCrossReferences()) {
                 CrossReferenceEntry entry = crossReference.getEntry(reference);
