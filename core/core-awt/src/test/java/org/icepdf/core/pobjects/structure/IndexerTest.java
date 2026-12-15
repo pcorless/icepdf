@@ -103,6 +103,48 @@ public class IndexerTest {
         assertEquals(200, first.getMediaBox().getWidth(), 0.01);
     }
 
+    @DisplayName("a cross-reference table glued to the object before it is read, not rebuilt (GH-732)")
+    @Test
+    public void aGluedCrossReferenceIsRead() throws Exception {
+        // "endobjxref": startxref points at the xref glued to endobj, as some writers leave it
+        StringBuilder pdf = new StringBuilder("%PDF-1.4\n");
+        int[] offsets = new int[4];
+        offsets[1] = pdf.length();
+        pdf.append("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        offsets[2] = pdf.length();
+        pdf.append("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+        offsets[3] = pdf.length();
+        pdf.append("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj");
+        int xref = pdf.length();
+        pdf.append("xref\r\n0 4\r\n0000000000 65535 f\r\n");
+        for (int i = 1; i <= 3; i++) {
+            pdf.append(String.format("%010d 00000 n\r\n", offsets[i]));
+        }
+        pdf.append("trailer\r\n<< /Root 1 0 R /Size 4 >>\r\nstartxref\r\n").append(xref).append("\r\n%%EOF\r\n");
+
+        java.util.List<String> warnings = new java.util.ArrayList<>();
+        java.util.logging.Logger logger = java.util.logging.Logger.getLogger(Document.class.getName());
+        java.util.logging.Handler handler = new java.util.logging.Handler() {
+            public void publish(java.util.logging.LogRecord r) {
+                warnings.add(String.valueOf(r.getMessage()));
+            }
+            public void flush() {
+            }
+            public void close() {
+            }
+        };
+        logger.addHandler(handler);
+        try {
+            Document document = new Document();
+            document.setByteArray(pdf.toString().getBytes(StandardCharsets.ISO_8859_1), 0, pdf.length(),
+                    "glued.pdf");
+            assertEquals(1, document.getNumberOfPages());
+            assertTrue(warnings.stream().noneMatch(w -> w.contains("reindexing")), "not rebuilt: " + warnings);
+        } finally {
+            logger.removeHandler(handler);
+        }
+    }
+
     @DisplayName("a trailer keyword in a stream after the real trailer is passed over (GH-732)")
     @Test
     public void aTrailerWordInALaterStreamIsPassedOver() throws Exception {

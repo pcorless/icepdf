@@ -171,7 +171,8 @@ import java.util.logging.Logger;
         // the last trailer keyword followed by a dictionary: a later one can be the word in a stream or a string
         int searchTo = byteBuffer.limit();
         for (int attempt = 0; attempt < MAX_TRAILER_ATTEMPTS; attempt++) {
-            int trailerPosition = ByteBufferUtil.lastIndexOfToken(byteBuffer, 0, searchTo, Parser.TRAILER_MARKER);
+            // any occurrence: a writer can glue it to what's before (endobjtrailer); a dictionary must follow
+            int trailerPosition = ByteBufferUtil.lastIndexOf(byteBuffer, 0, searchTo, Parser.TRAILER_MARKER);
             if (trailerPosition < 0) {
                 break;
             }
@@ -203,9 +204,9 @@ import java.util.logging.Logger;
         }
 
         // no trailer keyword, so the file may carry a cross-reference stream instead
-        // as a keyword of its own: the xref at the end of startxref isn't one
-        int xRefPosition = ByteBufferUtil.lastIndexOfToken(byteBuffer, Math.max(0, byteBuffer.limit() - 1024),
-                byteBuffer.limit(), Parser.XREF_MARKER);
+        // not the xref at the end of startxref
+        int xRefPosition = Parser.lastIndexOfXref(byteBuffer, Math.max(0, byteBuffer.limit() - 1024),
+                byteBuffer.limit());
         if (xRefPosition < 0) {
             xRefPosition = byteBuffer.limit();
         }

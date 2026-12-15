@@ -229,6 +229,25 @@ public class ObjectParserTest {
         return ObjectFactory.getInstance(new Library(), entries);
     }
 
+    @DisplayName("the cross-reference keyword, glued or not, but never the end of startxref (GH-732)")
+    @Test
+    public void theCrossReferenceKeyword() {
+        ByteBuffer text = ByteBuffer.wrap("startxref\n123\n%%EOF".getBytes(StandardCharsets.ISO_8859_1));
+        assertEquals(-1, Parser.lastIndexOfXref(text, 0, text.limit()));
+        assertEquals(-1, Parser.indexOfXref(text, 0, text.limit()));
+
+        // some writers glue the keyword to the object before it
+        ByteBuffer glued = ByteBuffer.wrap(">>\nendobjxref\r\n92 1".getBytes(StandardCharsets.ISO_8859_1));
+        assertEquals(9, Parser.indexOfXref(glued, 0, glued.limit()));
+        assertEquals(9, Parser.lastIndexOfXref(glued, 0, glued.limit()));
+
+        ByteBuffer both = ByteBuffer.wrap("startxref\n9\n%%EOF\nxref\n0 1".getBytes(StandardCharsets.ISO_8859_1));
+        assertEquals(18, Parser.indexOfXref(both, 0, both.limit()), "past startxref's");
+        assertEquals(18, Parser.lastIndexOfXref(both, 0, both.limit()));
+        ByteBuffer after = ByteBuffer.wrap("xref\n0 1\ntrailer\nstartxref".getBytes(StandardCharsets.ISO_8859_1));
+        assertEquals(0, Parser.lastIndexOfXref(after, 0, after.limit()), "the startxref after it is passed over");
+    }
+
     private static Object streamObjectFrom(DictionaryEntries entries) {
         return ObjectFactory.getInstance(new Library(), 1, 0, entries,
                 ByteBuffer.wrap(new byte[]{0})).getObject();

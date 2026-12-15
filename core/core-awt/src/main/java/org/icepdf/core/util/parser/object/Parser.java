@@ -59,6 +59,50 @@ public class Parser {
     private static final byte[] STREAM_CRLF = {115, 116, 114, 101, 97, 109, 13};
     //                                                         s    t    a    r   t    x    r    e    f
     public static final byte[] START_XREF_MARKER = new byte[]{115, 116, 97, 114, 116, 120, 114, 101, 102};
+    private static final byte[] START_MARKER = new byte[]{115, 116, 97, 114, 116};
+
+    /**
+     * @return where the first cross-reference keyword in {@code [from, to)} starts, or -1. The xref at the end of
+     * startxref isn't one; one glued to what's before it, as in {@code endobjxref}, which some writers produce, is.
+     */
+    public static int indexOfXref(ByteBuffer byteBuffer, int from, int to) {
+        int at;
+        while ((at = ByteBufferUtil.indexOf(byteBuffer, from, to, XREF_MARKER)) >= 0) {
+            if (!endsStartXref(byteBuffer, at)) {
+                return at;
+            }
+            from = at + 1;
+        }
+        return -1;
+    }
+
+    /**
+     * @return where the last cross-reference keyword in {@code [from, to)} starts, or -1; see
+     * {@link #indexOfXref}
+     */
+    public static int lastIndexOfXref(ByteBuffer byteBuffer, int from, int to) {
+        int at;
+        while ((at = ByteBufferUtil.lastIndexOf(byteBuffer, from, to, XREF_MARKER)) >= 0) {
+            if (!endsStartXref(byteBuffer, at)) {
+                return at;
+            }
+            to = at + XREF_MARKER.length - 1;
+        }
+        return -1;
+    }
+
+    private static boolean endsStartXref(ByteBuffer byteBuffer, int xrefAt) {
+        int start = xrefAt - START_MARKER.length;
+        if (start < 0) {
+            return false;
+        }
+        for (int i = 0; i < START_MARKER.length; i++) {
+            if (byteBuffer.get(start + i) != START_MARKER[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
 
     /**
      * A stream's /Length past this is checked, by fetching where its endstream should be, before the stream is
@@ -300,20 +344,16 @@ public class Parser {
         byteBuffer.position(Math.max(0, startXref - 10));
         int xrefPositionStart = byteBuffer.position();
 
-        // make sure we have a xref declaration
+        // make sure we have a xref declaration, though not the end of a startxref just before
         int bytesLeft = Math.min(byteBuffer.limit() - byteBuffer.position(), 48);
-        byteBuffer.limit(byteBuffer.position() + bytesLeft);
-        ByteBuffer lookAheadBuffer = byteBuffer.slice();
-        byteBuffer.limit(byteBuffer.capacity());
-
-        // as a keyword of its own: the xref at the end of a startxref just before isn't a table
-        boolean foundXrefMarker = ByteBufferUtil.findToken(lookAheadBuffer, XREF_MARKER);
+        int xrefAt = indexOfXref(byteBuffer, xrefPositionStart, xrefPositionStart + bytesLeft);
+        boolean foundXrefMarker = xrefAt >= 0;
         Lexer objectLexer = new Lexer(library);
 
         // see if we found xref marking and thus an < 1.5 formatted xref table.
         if (foundXrefMarker) {
             // update the xref position as we will have removed any white space.
-            startXref = xrefPositionStart + lookAheadBuffer.position();
+            startXref = xrefAt + XREF_MARKER.length;
             if (source != null) {
                 source.ensureUntil(startXref, START_XREF_MARKER);
             }

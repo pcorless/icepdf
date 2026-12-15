@@ -158,48 +158,6 @@ public class ByteBufferUtil {
         }
     }
 
-    /**
-     * @return true when the {@code length} bytes at {@code at} stand alone as a token: the buffer's start or a
-     * delimiter before them, its limit or a delimiter after them. So {@code xref} at the end of {@code startxref}
-     * isn't one.
-     */
-    public static boolean isTokenAt(ByteBuffer byteBuffer, int at, int length) {
-        return (at == 0 || isDelimiter(byteBuffer.get(at - 1)))
-                && (at + length >= byteBuffer.limit() || isDelimiter(byteBuffer.get(at + length)));
-    }
-
-    /**
-     * As {@link #findString}, for {@code keyword} standing alone as a token ({@link #isTokenAt}).
-     */
-    public static boolean findToken(ByteBuffer byteBuffer, byte[] keyword) {
-        int from = byteBuffer.position();
-        int limit = byteBuffer.limit();
-        int at;
-        while ((at = indexOf(byteBuffer, from, limit, keyword)) >= 0) {
-            if (isTokenAt(byteBuffer, at, keyword.length)) {
-                byteBuffer.position(at + keyword.length);
-                return true;
-            }
-            from = at + 1;
-        }
-        byteBuffer.position(limit);
-        return false;
-    }
-
-    /**
-     * As {@link #lastIndexOf}, for {@code keyword} standing alone as a token ({@link #isTokenAt}).
-     */
-    public static int lastIndexOfToken(ByteBuffer byteBuffer, int from, int to, byte[] keyword) {
-        int at;
-        while ((at = lastIndexOf(byteBuffer, from, to, keyword)) >= 0) {
-            if (isTokenAt(byteBuffer, at, keyword.length)) {
-                return at;
-            }
-            to = at + keyword.length - 1;
-        }
-        return -1;
-    }
-
     public static String stringFromBuffer(ByteBuffer buf, Charset charset) {
         CharBuffer cb = charset.decode(buf.duplicate());
         return (cb.toString());
