@@ -45,6 +45,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -71,6 +72,9 @@ import java.util.logging.Logger;
 public final class RangeCache {
 
     private static final Logger logger = Logger.getLogger(RangeCache.class.getName());
+
+    // what the object and stream reads on this thread are for, when it's more than reading them (see onBehalfOf)
+    private static final ThreadLocal<Initiator> ON_BEHALF_OF = new ThreadLocal<>();
 
     public static final int DEFAULT_CHUNK_SIZE = 64 * 1024;
     /** The unit the cache tracks and fetches in. */
@@ -277,6 +281,24 @@ public final class RangeCache {
     }
 
     /**
+     * Runs {@code task} with the object and stream reads it makes on this thread logged as made for
+     * {@code initiator}: a prefetch that works by reading objects ({@code PageTree.prefetchPage}) shows as one.
+     */
+    public static <T> T onBehalfOf(Initiator initiator, Supplier<T> task) {
+        Initiator previous = ON_BEHALF_OF.get();
+        ON_BEHALF_OF.set(initiator);
+        try {
+            return task.get();
+        } finally {
+            if (previous != null) {
+                ON_BEHALF_OF.set(previous);
+            } else {
+                ON_BEHALF_OF.remove();
+            }
+        }
+    }
+
+    /**
      * Makes {@code [from, from + count)} readable, clipped to the document. A fetch it makes reads ahead to a
      * chunk past {@code from}, over bytes not fetched yet: what follows a stream is often read next.
      */
@@ -406,6 +428,44 @@ public final class RangeCache {
                 windows.add(new int[]{offset, end});
             }
         }
+        prefetchWindows(windows);
+    }
+
+    /**
+     * Fetches each of the {@code ranges} ({@code [start, end)}) whole, in parallel, up to the concurrency limit:
+     * objects about to be read whose extent is known, such as from one start to the next in the cross-reference
+     * ({@code PageTree.prefetchPage}). Ranges close together share a request. A failed range is left to be read
+     * as usual later.
+     */
+    public void prefetchRanges(List<int[]> ranges) {
+        if (complete || ranges.isEmpty()) {
+            return;
+        }
+        List<int[]> sorted = new ArrayList<>(ranges.size());
+        for (int[] range : ranges) {
+            int start = Math.max(0, range[0]);
+            int end = Math.min(length, range[1]);
+            if (start < end) {
+                sorted.add(new int[]{start, end});
+            }
+        }
+        sorted.sort((a, b) -> Integer.compare(a[0], b[0]));
+        List<int[]> windows = new ArrayList<>();
+        for (int[] range : sorted) {
+            int[] previous = windows.isEmpty() ? null : windows.get(windows.size() - 1);
+            if (previous != null && range[0] <= previous[1] + MERGE_GAP * blockSize) {
+                previous[1] = Math.max(previous[1], range[1]);
+            } else {
+                windows.add(range);
+            }
+        }
+        prefetchWindows(windows);
+    }
+
+    private void prefetchWindows(List<int[]> windows) {
+        if (windows.isEmpty()) {
+            return;
+        }
         if (windows.size() == 1) {
             prefetchWindow(windows.get(0));
             return;
@@ -467,6 +527,10 @@ public final class RangeCache {
      */
     private void fetchBlocks(int first, int last, int readBehind, int readAhead, Initiator initiator)
             throws IOException {
+        Initiator onBehalfOf = ON_BEHALF_OF.get();
+        if (onBehalfOf != null && (initiator == Initiator.OBJECT || initiator == Initiator.STREAM)) {
+            initiator = onBehalfOf;
+        }
         List<CompletableFuture<Void>> waits = new ArrayList<>();
         // each batch is one request: the runs of missing blocks it brings, gaps of a block or two between them included
         List<List<int[]>> batches = new ArrayList<>();
