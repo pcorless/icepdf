@@ -22,6 +22,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.http.HttpClient;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -41,6 +42,9 @@ public final class HttpDocumentOpener {
      * startxref.
      */
     public static final int TAIL_FETCH = 64 * 1024;
+
+    /** The most of a linearized file's first-page section fetched on opening, past the first chunk. */
+    static final int FIRST_PAGE_SECTION_MAX = 8 * 1024 * 1024;
 
     private static final Logger logger = Logger.getLogger(HttpDocumentOpener.class.getName());
 
@@ -118,11 +122,32 @@ public final class HttpDocumentOpener {
         RangeCache cache = new RangeCache(fetcher, options.getChunkSize(), options.getBlockSize(),
                 options.getProbeSize(), options.getMaxConcurrentRequests());
         cache.seed(opened.getFirstChunk(), sent, System.nanoTime(), 206);
+        fetchFirstPageSection(cache, opened.getFirstChunk());
         TailFetch fetched = joinTail(tail);
         if (fetched != null && !cache.isComplete() && fetched.tail.getTotal() == cache.length()) {
             cache.seed(fetched.tail.getFrom(), fetched.tail.getBytes(), fetched.startNanos, fetched.endNanos, 206);
         }
         return new Fetched(null, cache);
+    }
+
+    /**
+     * A linearized file keeps everything its first page draws with at its start, up to {@code /E}; when that's
+     * more than the first chunk, the rest is asked for now, alongside the tail, rather than found object by
+     * object once the page is drawn (GH-707). Not waited for: opening goes on, and a read of those bytes waits on
+     * them only if it gets there first. A file changed since it was linearized is left alone, and a wrong
+     * {@code /E} only fetches too much or too little: the page is read as usual either way.
+     */
+    private static void fetchFirstPageSection(RangeCache cache, byte[] head) {
+        LinearizationParameters parameters = LinearizationParameters.read(head);
+        if (parameters == null || !parameters.isCurrent(cache.length())
+                || parameters.getFirstPageEnd() <= head.length) {
+            return;
+        }
+        int end = (int) Math.min(parameters.getFirstPageEnd(), (long) head.length + FIRST_PAGE_SECTION_MAX);
+        Thread thread = new Thread(() -> cache.prefetchRanges(List.of(new int[]{head.length, end})),
+                "icepdf-url-first-page");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     private static Fetched whole(byte[] whole, ThrottledLink link) {

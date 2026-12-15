@@ -302,6 +302,48 @@ public class PagePrefetchTest {
         }
     }
 
+    /**
+     * A linearized file keeps what its first page draws with before /E: opening asks for the rest of it past the
+     * first chunk at once, so the first page is drawn without finding its objects one at a time.
+     */
+    @Test
+    public void openingALinearizedFileFetchesItsFirstPageSection() throws Exception {
+        byte[] bytes = resource(MAGAZINE); // /E 110968, past the 64 KB first chunk
+        Document local = local(bytes);
+        Document remote = remote(bytes, UrlLoadOptions.defaults());
+        try {
+            remote.getPageTree().prefetchPage(0);
+            BufferedImage drawn = render(remote, 0);
+            RangeTestServer.Request section = server.requests().stream()
+                    .filter(r -> r.getRange() != null && r.getRange().startsWith("bytes=65536-"))
+                    .findFirst().orElse(null);
+            assertNotNull(section, "the first page's section was asked for: " + server.ranges());
+            assertTrue(section.bounds(bytes.length)[1] >= 110967, "through /E: " + section.getRange());
+            assertTrue(server.requestCount() <= 4, "the first chunk, the tail, the section, little else: "
+                    + server.ranges());
+            assertSameImage(render(local, 0), drawn, "page 0");
+        } finally {
+            local.dispose();
+            remote.dispose();
+        }
+    }
+
+    @Test
+    public void aFileUpdatedSinceItWasLinearizedIsLeftAlone() throws Exception {
+        byte[] linearized = resource(MAGAZINE);
+        // an incremental update changes the length, so /L no longer matches and the hints aren't trusted
+        byte[] updated = Arrays.copyOf(linearized, linearized.length + 12);
+        System.arraycopy("\n% updated\n".getBytes(StandardCharsets.ISO_8859_1), 0, updated, linearized.length, 11);
+        Document remote = remote(updated, UrlLoadOptions.defaults());
+        try {
+            assertTrue(remote.getNumberOfPages() > 0);
+            assertTrue(server.ranges().stream().noneMatch(r -> r.startsWith("bytes=65536-")),
+                    "no first-page section fetched: " + server.ranges());
+        } finally {
+            remote.dispose();
+        }
+    }
+
     @Test
     public void aLocalDocumentIsLeftAlone() throws Exception {
         Document local = local(resource(MANUAL));
