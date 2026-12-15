@@ -316,6 +316,49 @@ public class RangeCacheTest {
     }
 
     @Test
+    public void theClockRunsOnlyWhileFetching() throws Exception {
+        byte[] data = randomBytes(64 * 1024);
+        ArrayFetcher fetcher = new ArrayFetcher(data, 1024);
+        fetcher.delayMillis = 100;
+        RangeCache cache = new RangeCache(fetcher, 1024, 1024, 256, 4);
+        try {
+            cache.ensure(0, 1024);
+            long first = cache.stats().getElapsedMillis();
+            assertTrue(first >= 100 && first < 300, "one request: " + first);
+            // reading what's here, as a viewer does with a page on screen
+            Thread.sleep(300);
+            assertEquals(first, cache.stats().getElapsedMillis(), "idle: the clock doesn't run");
+            cache.ensure(32 * 1024, 1024);
+            long second = cache.stats().getElapsedMillis();
+            assertTrue(second - first >= 100 && second - first < 300,
+                    "the next request adds its own time, not the idle time before it: " + (second - first));
+            // four at once take about one request's time, not four
+            cache.prefetch(new int[]{8 * 1024, 16 * 1024, 24 * 1024, 40 * 1024});
+            long parallel = cache.stats().getElapsedMillis() - second;
+            assertTrue(fetcher.peak.get() >= 2, "in parallel");
+            assertTrue(parallel >= 100 && parallel < 300, "overlaps count once: " + parallel);
+        } finally {
+            cache.close();
+        }
+    }
+
+    @Test
+    public void seededSpansCountOnceWhereTheyOverlap() throws IOException {
+        byte[] data = randomBytes(8 * 1024);
+        RangeCache cache = new RangeCache(new ArrayFetcher(data, 1024), 1024, 1024, 256, 4);
+        try {
+            long t = System.nanoTime();
+            long ms = 1_000_000;
+            // the first chunk took 0..100 ms, the tail, asked for alongside it, 20..150 ms
+            cache.seed(0, Arrays.copyOf(data, 1024), t, t + 100 * ms, 206);
+            cache.seed(7 * 1024, Arrays.copyOfRange(data, 7 * 1024, 8 * 1024), t + 20 * ms, t + 150 * ms, 206);
+            assertEquals(150, cache.stats().getElapsedMillis());
+        } finally {
+            cache.close();
+        }
+    }
+
+    @Test
     public void coverageShowsWhatsHere() throws IOException {
         byte[] data = randomBytes(8 * 1024);
         RangeCache cache = new RangeCache(new ArrayFetcher(data, 1024), 1024, 1024, 256, 4);

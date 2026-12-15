@@ -424,10 +424,9 @@ public final class DocumentSession {
             }
             Throwable failure = null;
             try {
+                // a remote document goes to the view as soon as it's open: the view reads the sizes of the first
+                // pages and estimates the rest, and each page fetches what it draws with as it shows (GH-707)
                 opener.open(next);
-                if (uri != null) {
-                    prefetchPages(next);
-                }
             } catch (Exception | Error e) {
                 // an Error too (a hostile file can exhaust the heap or the stack): loading must end.
                 failure = e;
@@ -448,18 +447,6 @@ public final class DocumentSession {
         }, "pdf-open");
         worker.setDaemon(true);
         worker.start();
-    }
-
-    /**
-     * The view reads every page's size as it opens a document; for a remote one, fetch those dictionaries in
-     * parallel first instead of one at a time. Best effort: a page it misses is fetched when read.
-     */
-    private static void prefetchPages(Document document) {
-        try {
-            document.getPageTree().prefetchPages();
-        } catch (RuntimeException e) {
-            Logger.getLogger(DocumentSession.class.getName()).log(Level.FINE, "Page prefetch failed", e);
-        }
     }
 
     /** A path standing for a remote document's name, for the password prompt. */
