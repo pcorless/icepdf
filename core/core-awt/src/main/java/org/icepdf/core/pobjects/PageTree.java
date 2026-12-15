@@ -23,6 +23,10 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
@@ -69,6 +73,11 @@ public class PageTree extends Dictionary {
     // resources. 
     private boolean loadedResources;
     private WatermarkCallback watermarkCallback;
+    // prefetchPage's walks, by page: one in flight, or done (true); a stopped walk's entry is removed.  An empty
+    // map allocates its table on first use, so nodes that never prefetch pay little
+    private final ConcurrentHashMap<Integer, CompletableFuture<Boolean>> pagePrefetches = new ConcurrentHashMap<>();
+    // walks started, for tests
+    final AtomicInteger pagePrefetchWalks = new AtomicInteger();
 
     /**
      * Inheritable rotation factor by child pages.
@@ -472,6 +481,9 @@ public class PageTree extends Dictionary {
      * the same objects one after another, each a round trip of its own; call this when a page is about to be shown,
      * such as on going to it. Its annotations' appearances come too, but not what they or the page link to.
      * An interrupt stops it between levels. For any other document it does nothing.
+     * <p>
+     * A page is walked once: a call while another thread walks the same page waits for that walk, and one after
+     * it has finished returns at once. A walk that was stopped is taken over by the next caller.
      *
      * @param pageIndex zero-based index of the page
      * @since 8.1
@@ -487,7 +499,40 @@ public class PageTree extends Dictionary {
         if (page == null) {
             return;
         }
-        PagePrefetch.prefetch(library, page, inheritedResources(page));
+        while (!Thread.currentThread().isInterrupted()) {
+            CompletableFuture<Boolean> mine = new CompletableFuture<>();
+            CompletableFuture<Boolean> other = pagePrefetches.putIfAbsent(pageIndex, mine);
+            if (other == null) {
+                walk(page, pageIndex, mine);
+                return;
+            }
+            try {
+                // interruptible, unlike the walk's own waits: a caller that no longer wants the page leaves
+                if (other.get()) {
+                    return;
+                }
+                // that walk was stopped: go round and take it over
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (ExecutionException e) {
+                return;
+            }
+        }
+    }
+
+    private void walk(Page page, int pageIndex, CompletableFuture<Boolean> mine) {
+        boolean done = false;
+        try {
+            pagePrefetchWalks.incrementAndGet();
+            PagePrefetch.prefetch(library, page, inheritedResources(page));
+            done = !Thread.currentThread().isInterrupted();
+        } finally {
+            if (!done) {
+                pagePrefetches.remove(pageIndex, mine);
+            }
+            mine.complete(done);
+        }
     }
 
     /**

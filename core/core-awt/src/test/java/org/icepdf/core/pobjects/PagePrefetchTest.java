@@ -33,6 +33,10 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -161,6 +165,66 @@ public class PagePrefetchTest {
             assertTrue(server.peakConcurrent() > 1, "requests went out together");
             // a few levels of up to four requests at once; one at a time it would be every request in turn
             assertTrue(millis < requests * 200L * 2 / 3, requests + " requests took " + millis + " ms");
+        } finally {
+            remote.dispose();
+        }
+    }
+
+    @Test
+    public void callersOfOnePageShareOneWalk() throws Exception {
+        byte[] bytes = resource(MAGAZINE);
+        Document remote = remote(bytes, UrlLoadOptions.defaults());
+        ExecutorService callers = Executors.newFixedThreadPool(4);
+        try {
+            PageTree tree = remote.getPageTree();
+            int page = remote.getNumberOfPages() / 2;
+            tree.getPage(page);
+            server.delay(Duration.ofMillis(100));
+            CountDownLatch go = new CountDownLatch(1);
+            List<Future<?>> calls = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                calls.add(callers.submit(() -> {
+                    go.await();
+                    tree.prefetchPage(page);
+                    return null;
+                }));
+            }
+            go.countDown();
+            for (Future<?> call : calls) {
+                call.get();
+            }
+            assertEquals(1, tree.pagePrefetchWalks.get(), "four callers, one walk");
+            int requests = server.requestCount();
+            tree.prefetchPage(page);
+            assertEquals(1, tree.pagePrefetchWalks.get(), "a walked page isn't walked again");
+            render(remote, page);
+            assertEquals(requests, server.requestCount(), "each caller returned with the page fetched");
+        } finally {
+            callers.shutdownNow();
+            remote.dispose();
+        }
+    }
+
+    @Test
+    public void aStoppedWalkIsTakenOver() throws Exception {
+        byte[] bytes = resource(MAGAZINE);
+        Document remote = remote(bytes, UrlLoadOptions.defaults());
+        try {
+            PageTree tree = remote.getPageTree();
+            int page = remote.getNumberOfPages() / 2;
+            tree.getPage(page);
+            server.delay(Duration.ofMillis(200));
+            Thread first = new Thread(() -> tree.prefetchPage(page));
+            first.start();
+            Thread.sleep(50);
+            // as a viewer cancels the render of a page scrolled away from
+            first.interrupt();
+            tree.prefetchPage(page);
+            first.join();
+            assertEquals(2, tree.pagePrefetchWalks.get(), "the second caller walked what the first left");
+            int requests = server.requestCount();
+            render(remote, page);
+            assertEquals(requests, server.requestCount(), "the page was fetched whole: " + server.ranges());
         } finally {
             remote.dispose();
         }
