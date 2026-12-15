@@ -118,6 +118,12 @@ public final class RangeCache {
     private final AtomicLong retries = new AtomicLong();
     private final AtomicLong failures = new AtomicLong();
     private volatile long originNanos = System.nanoTime();
+    // the time spent fetching (see busyNanos), guarded by itself
+    private final Object clock = new Object();
+    private int active;
+    private long busyStartNanos;
+    private long busyNanos;
+    private long busyFrontierNanos = Long.MIN_VALUE;
 
     /** One request, as it goes. */
     private static final class LogEntry {
@@ -263,6 +269,9 @@ public final class RangeCache {
                 Thread.currentThread().getName());
         entry.attempt.status = status;
         entry.endNanos = endNanos;
+        synchronized (clock) {
+            addBusy(startNanos, endNanos);
+        }
         record(entry);
         int start = (int) from;
         int end = (int) Math.min(length, from + bytes.length);
@@ -712,6 +721,7 @@ public final class RangeCache {
                 Thread.currentThread().getName());
         record(entry);
         // not interruptible: the viewer interrupts the renders it cancels, and the bytes are wanted anyway
+        busy();
         waiting.incrementAndGet();
         permits.acquireUninterruptibly();
         waiting.decrementAndGet();
@@ -725,6 +735,7 @@ public final class RangeCache {
             throw e;
         } finally {
             entry.endNanos = System.nanoTime();
+            idle(entry.endNanos);
             retries.addAndGet(entry.attempt.retries);
             sending.decrementAndGet();
             permits.release();
@@ -768,8 +779,51 @@ public final class RangeCache {
             here = (BitSet) present.clone();
         }
         return new FetchStats(length, bytesFetched.get(), requests.get(), sending.get(), waiting.get(),
-                maxConcurrent, retries.get(), failures.get(), millis(System.nanoTime() - originNanos), complete,
+                maxConcurrent, retries.get(), failures.get(), millis(busyNanos()), complete,
                 recent, here, blockSize);
+    }
+
+    /** A request is about to be sent, or to wait its turn: the clock runs from the first one out. */
+    private void busy() {
+        synchronized (clock) {
+            if (active++ == 0) {
+                busyStartNanos = System.nanoTime();
+            }
+        }
+    }
+
+    /** A request is answered or has failed: the clock stops with the last one out. */
+    private void idle(long endNanos) {
+        synchronized (clock) {
+            if (--active == 0) {
+                addBusy(busyStartNanos, endNanos);
+            }
+        }
+    }
+
+    /**
+     * Adds a span of fetching, less what it shares with those before it. Spans come in about the order they
+     * start: the busy periods one after another, and the seeds of opening (the first chunk, then the tail) ahead
+     * of them, so a frontier is enough to keep an overlap from counting twice. Guarded by {@link #clock}.
+     */
+    private void addBusy(long startNanos, long endNanos) {
+        long from = Math.max(startNanos, busyFrontierNanos);
+        if (endNanos > from) {
+            busyNanos += endNanos - from;
+        }
+        busyFrontierNanos = Math.max(busyFrontierNanos, endNanos);
+    }
+
+    /** @return the time at least one request was out or waiting to go, overlaps counted once */
+    private long busyNanos() {
+        synchronized (clock) {
+            long total = busyNanos;
+            if (active > 0) {
+                long from = Math.max(busyStartNanos, busyFrontierNanos);
+                total += Math.max(0, System.nanoTime() - from);
+            }
+            return total;
+        }
     }
 
     private static long millis(long nanos) {

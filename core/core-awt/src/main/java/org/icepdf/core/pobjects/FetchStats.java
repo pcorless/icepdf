@@ -231,7 +231,10 @@ public final class FetchStats {
         return failures;
     }
 
-    /** @return the time since the document began opening */
+    /**
+     * @return the time spent fetching: while at least one request is out or waiting to go, requests that overlap
+     * counted once. It doesn't run while nothing is being fetched, such as while a page that's here is read.
+     */
     public long getElapsedMillis() {
         return elapsedMillis;
     }
