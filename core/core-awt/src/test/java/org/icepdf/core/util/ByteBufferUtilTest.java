@@ -85,4 +85,25 @@ public class ByteBufferUtilTest {
                 "none starts at 11 or later: the start is returned");
         assertEquals(20, text.position());
     }
+
+    @Test
+    public void aTokenStandsAlone() {
+        ByteBuffer text = buffer("startxref\n123\n%%EOF");
+        assertEquals(-1, ByteBufferUtil.lastIndexOfToken(text, 0, text.limit(), bytes("xref")),
+                "the end of startxref");
+        assertEquals(0, ByteBufferUtil.lastIndexOfToken(text, 0, text.limit(), bytes("startxref")));
+
+        ByteBuffer both = buffer("startxref\n9\n%%EOF\nxref\n0 1");
+        assertEquals(18, ByteBufferUtil.lastIndexOfToken(both, 0, both.limit(), bytes("xref")));
+        ByteBuffer ahead = buffer("startxref\n9\n%%EOF\nxref\n0 1");
+        assertTrue(ByteBufferUtil.findToken(ahead, bytes("xref")));
+        assertEquals(22, ahead.position(), "past the table's keyword, not startxref's");
+
+        ByteBuffer word = buffer("(trailer) trailers");
+        assertEquals(1, ByteBufferUtil.lastIndexOfToken(word, 0, word.limit(), bytes("trailer")),
+                "delimiters either side make a token; a longer word doesn't");
+        ByteBuffer none = buffer("startxref");
+        assertFalse(ByteBufferUtil.findToken(none, bytes("xref")));
+        assertEquals(none.limit(), none.position());
+    }
 }

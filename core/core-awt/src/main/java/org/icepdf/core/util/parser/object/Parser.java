@@ -306,7 +306,8 @@ public class Parser {
         ByteBuffer lookAheadBuffer = byteBuffer.slice();
         byteBuffer.limit(byteBuffer.capacity());
 
-        boolean foundXrefMarker = ByteBufferUtil.findString(lookAheadBuffer, XREF_MARKER);
+        // as a keyword of its own: the xref at the end of a startxref just before isn't a table
+        boolean foundXrefMarker = ByteBufferUtil.findToken(lookAheadBuffer, XREF_MARKER);
         Lexer objectLexer = new Lexer(library);
 
         // see if we found xref marking and thus an < 1.5 formatted xref table.
