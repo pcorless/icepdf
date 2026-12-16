@@ -24,6 +24,7 @@ import org.icepdf.core.util.GraphicsRenderingHints;
 import javax.print.*;
 import javax.print.attribute.DocAttributeSet;
 import javax.print.attribute.PrintRequestAttributeSet;
+import javax.print.attribute.standard.DialogOwner;
 import javax.print.attribute.standard.MediaSizeName;
 import javax.print.attribute.standard.PageRanges;
 import javax.print.attribute.standard.PrintQuality;
@@ -344,14 +345,16 @@ public class PrintHelperImpl extends PrintHelper {
 
     /**
      * Calculate the position for the print dialog based on the parent window or container and the graphics
-     * configuration.
+     * configuration.  {@link ServiceUI#printDialog} adds the screen's origin to the position it is given, so the
+     * position returned here is relative to the screen described by graphicsConfiguration, not to the virtual
+     * desktop: on a monitor left of or right of the primary one, a desktop position would be offset twice and the
+     * dialog would open off-screen or in a corner.
      *
      * @param window                the parent window of the print dialog, can be null if not available.
      * @param container             the parent container of the print dialog, used if window is null.
      * @param graphicsConfiguration the graphics configuration of the parent window, used to get monitor bounds for
-     *                              clamping the dialog position.
-     * @return a Point representing the calculated position for the print dialog, ensuring it is offset from the
-     * parent and within monitor bounds.
+     *                              making the position relative to that monitor and clamping it.
+     * @return a Point, relative to the monitor's origin, offset from the parent and within the monitor's bounds.
      */
     protected static Point calculateDialogPosition(Window window, Container container,
                                                    GraphicsConfiguration graphicsConfiguration) {
@@ -366,14 +369,33 @@ public class PrintHelperImpl extends PrintHelper {
                 // this is unlikely as a null graphicsConfiguration will likely cause an exception at startup
                 new Rectangle(0, 0, 800, 600);
 
-        // Calculate dialog position with offset
-        int dialogX = parentX + offset;
-        int dialogY = parentY + offset;
+        // offset from the parent, in the monitor's own coordinates
+        int dialogX = parentX - bounds.x + offset;
+        int dialogY = parentY - bounds.y + offset;
 
         // Clamp dialog position to monitor bounds
-        dialogX = Math.max(bounds.x, Math.min(dialogX, bounds.x + bounds.width));
-        dialogY = Math.max(bounds.y, Math.min(dialogY, bounds.y + bounds.height));
+        dialogX = Math.max(0, Math.min(dialogX, bounds.width));
+        dialogY = Math.max(0, Math.min(dialogY, bounds.height));
         return new Point(dialogX, dialogY);
+    }
+
+    /**
+     * Makes window the owner of the print dialog shown with attributes, so that the dialog stays in front of the
+     * viewer.  {@link ServiceUI#printDialog} gives its dialog no owner otherwise, and an ownerless dialog can open
+     * behind the viewer's window, where, being modal, it blocks the application out of sight.  (The page setup
+     * dialog needs none of this: the JDK makes the active window its owner.)
+     *
+     * @param attributes the attributes the dialog is shown with.
+     * @param window     the window to own the dialog, may be null.
+     * @return true if an owner was added, which the caller must remove once the dialog closes: the attribute set
+     * outlives the dialog and must not keep the window reachable.
+     */
+    static boolean addDialogOwner(PrintRequestAttributeSet attributes, Window window) {
+        if (window == null || attributes.containsKey(DialogOwner.class)) {
+            return false;
+        }
+        attributes.add(new DialogOwner(window));
+        return true;
     }
 
     @Override
@@ -384,14 +406,22 @@ public class PrintHelperImpl extends PrintHelper {
 
         Point dialogPosition = calculateDialogPosition(window, container, graphicsConfiguration);
 
-        return ServiceUI.printDialog(
-                graphicsConfiguration,
-                dialogPosition.x,
-                dialogPosition.y,
-                getServices(),
-                getPrintServiceOrDefault(),
-                DocFlavor.SERVICE_FORMATTED.PRINTABLE,
-                getPrintRequestAttributeSet()
-        );
+        PrintRequestAttributeSet attributes = getPrintRequestAttributeSet();
+        boolean owned = addDialogOwner(attributes, window);
+        try {
+            return ServiceUI.printDialog(
+                    graphicsConfiguration,
+                    dialogPosition.x,
+                    dialogPosition.y,
+                    getServices(),
+                    getPrintServiceOrDefault(),
+                    DocFlavor.SERVICE_FORMATTED.PRINTABLE,
+                    attributes
+            );
+        } finally {
+            if (owned) {
+                attributes.remove(DialogOwner.class);
+            }
+        }
     }
 }
