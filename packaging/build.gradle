@@ -1,0 +1,241 @@
+// Native installers for the JavaFX viewer (GH-147): a jlinked Java runtime with JavaFX in it, a jpackage
+// app image built on that runtime, and the installers made from the app image.
+//
+//   ./gradlew :packaging:appImage   build/app-image/icepdf-viewer, run with bin/icepdf-viewer [file.pdf]
+//   ./gradlew :packaging:linuxDeb   build/dist/deb/icepdf-viewer_<version>_amd64.deb
+//   ./gradlew :packaging:linuxRpm   build/dist/rpm/icepdf-viewer-<version>-1.x86_64.rpm (needs rpmbuild)
+//
+// jpackage can't cross-build: each OS makes its own installers. See packaging/README.md.
+
+import java.security.MessageDigest
+
+description = 'icepdf native installers for the JavaFX viewer'
+
+evaluationDependsOn(':viewer:viewer-fx')
+
+// the package, launcher and install folder name (/opt/icepdf-viewer); the desktop entry says "icepdf Viewer"
+def appName = 'icepdf-viewer'
+def appDescription = 'View, annotate, fill in and sign PDF documents'
+def mainClass = 'org.icepdf.fx.ri.app.ViewerApp'
+// jpackage takes only a numeric version: 8.1.0-SNAPSHOT is packaged as 8.1.0
+def appVersion = VERSION.replaceFirst(/-.*$/, '')
+def homepage = 'https://github.com/pcorless/icepdf'
+
+// The runtime's modules: what jdeps finds for the viewer and its jars (Bouncy Castle needs java.sql), plus
+// what's only reached at run time: the CJK and other charsets PDF encodings use, the locales the viewer is
+// translated into, JavaFX's jdk.unsupported, EC keys for signatures and zip file systems. Re-check with
+// jdeps when the dependencies change (packaging/README.md).
+def runtimeModules = [
+        'java.base', 'java.desktop', 'java.logging', 'java.management', 'java.naming', 'java.net.http',
+        'java.prefs', 'java.sql', 'java.xml', 'jdk.jfr',
+        'javafx.base', 'javafx.controls', 'javafx.graphics',
+        'jdk.charsets', 'jdk.crypto.ec', 'jdk.localedata', 'jdk.unsupported', 'jdk.zipfs']
+
+// A share of the machine's memory rather than a fixed -Xmx: large pages at high zoom need the room, and
+// the JVM's default is only a quarter.
+def jvmOptions = ['-XX:MaxRAMPercentage=50']
+
+// Gluon's JavaFX jmods, which carry the native libraries and the legal notices the Maven jars don't.
+// Checksums from https://download2.gluonhq.com/openjfx/<version>/openjfx-<version>_<platform>_bin-jmods.zip.sha256,
+// pinned here so a changed download fails the build; add a version's checksums when JAVAFX_VERSION changes.
+def javafxJmodSha256 = [
+        '22.0.2': [
+                'linux-x64'    : 'd44bff3b94d5668fdee18a938d7b1269026d663d44765f02d29a9bdfd3fa1eb0',
+                'linux-aarch64': '3d5457136690c4f5bb9522d38b45218e045bdac13c24aa4c808c7c8d17d039c7',
+                'windows-x64'  : 'f9376d200f5c5b85327d575c1ec1482e6455f19916577f7e2fc9be2f48bb29b6',
+                'osx-x64'      : '115cb08bb59d880cfff6e51e0bf0dcc45785ed9d456b8b8425597b04da6ab3d4',
+                'osx-aarch64'  : '813c6748f7c99cb7a579d48b48a087b4682b1fad1fc1a4fe5f9b21cf872b15a7']]
+
+def osName = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+def isWindows = osName.contains('win')
+def isMac = osName.contains('mac')
+def isLinux = !isWindows && !isMac
+def fxPlatform = (isWindows ? 'windows' : isMac ? 'osx' : 'linux') + '-' +
+        (System.getProperty('os.arch') in ['aarch64', 'arm64'] ? 'aarch64' : 'x64')
+
+// The packaging JDK, for its jlink, jpackage and jmods. The viewer itself stays compiled for Java 17.
+def packagingJdk = javaToolchains.launcherFor {
+    languageVersion = JavaLanguageVersion.of(21)
+}.map { it.metadata.installationPath.asFile }
+def jdkTool = { String name -> new File(packagingJdk.get(), "bin/${name}${isWindows ? '.exe' : ''}").path }
+
+def fsOps = project.services.get(FileSystemOperations)
+def archiveOps = project.services.get(ArchiveOperations)
+
+def sha256 = { File file ->
+    def digest = MessageDigest.getInstance('SHA-256')
+    file.withInputStream { input ->
+        byte[] buffer = new byte[65536]
+        int read
+        while ((read = input.read(buffer)) > 0) {
+            digest.update(buffer, 0, read)
+        }
+    }
+    digest.digest().encodeHex().toString()
+}
+
+def jmodsDir = layout.buildDirectory.dir("javafx-jmods/${JAVAFX_VERSION}-${fxPlatform}")
+def runtimeDir = layout.buildDirectory.dir('runtime')
+def appInputDir = layout.buildDirectory.dir('app-input')
+def appImageDir = layout.buildDirectory.dir('app-image')
+def linuxResourcesDir = layout.buildDirectory.dir('jpackage-resources/linux')
+def appIcon = rootProject.file('viewer/viewer-fx/src/main/resources/org/icepdf/fx/images/icepdf-app-icon-256x256.png')
+def licenseFile = rootProject.file('licenses/ApacheLICENSE-2.0.txt')
+def legalDir = layout.buildDirectory.dir('legal/legal')
+
+tasks.register('javafxJmods') {
+    group = 'distribution'
+    description = "Downloads Gluon's JavaFX ${JAVAFX_VERSION} jmods for ${fxPlatform} and checks them against the pinned checksum"
+    def version = JAVAFX_VERSION
+    def expected = javafxJmodSha256[version]?.get(fxPlatform)
+    def name = "openjfx-${version}_${fxPlatform}_bin-jmods.zip"
+    def zip = layout.buildDirectory.file("downloads/${name}")
+    inputs.property('sha256', expected ?: 'none')
+    outputs.dir jmodsDir
+    doLast {
+        if (!expected) {
+            throw new GradleException("No pinned checksum for the JavaFX ${version} jmods on ${fxPlatform}: add it to packaging/build.gradle")
+        }
+        def zipFile = zip.get().asFile
+        if (!zipFile.isFile() || sha256(zipFile) != expected) {
+            def url = "https://download2.gluonhq.com/openjfx/${version}/${name}"
+            logger.lifecycle("Downloading ${url}")
+            zipFile.parentFile.mkdirs()
+            URI.create(url).toURL().withInputStream { input -> zipFile.withOutputStream { it << input } }
+            def actual = sha256(zipFile)
+            if (actual != expected) {
+                zipFile.delete()
+                throw new GradleException("${name}: SHA-256 is ${actual}, expected ${expected}")
+            }
+        }
+        fsOps.sync {
+            from(archiveOps.zipTree(zipFile)) {
+                include '**/*.jmod'
+                eachFile { it.path = it.name }
+            }
+            includeEmptyDirs = false
+            into jmodsDir
+        }
+    }
+}
+
+tasks.register('jlinkRuntime', Exec) {
+    group = 'distribution'
+    description = 'Links the Java runtime the installers carry: the JDK modules the viewer needs, and JavaFX'
+    dependsOn 'javafxJmods'
+    inputs.dir jmodsDir
+    inputs.property('modules', runtimeModules)
+    inputs.property('jdk', packagingJdk.map { it.path })
+    outputs.dir runtimeDir
+    doFirst {
+        def jdkJmods = new File(packagingJdk.get(), 'jmods')
+        if (!jdkJmods.isDirectory()) {
+            throw new GradleException("The packaging JDK ${packagingJdk.get()} has no jmods folder; use a full JDK 21")
+        }
+        fsOps.delete { delete runtimeDir }
+        executable jdkTool('jlink')
+        args '--module-path', [jdkJmods, jmodsDir.get().asFile].join(File.pathSeparator),
+                '--add-modules', runtimeModules.join(','),
+                '--strip-debug', '--no-header-files', '--no-man-pages', '--compress=zip-6',
+                '--output', runtimeDir.get().asFile
+    }
+}
+
+// the viewer jar and the jars it needs, without JavaFX: that's in the runtime
+tasks.register('appInput', Sync) {
+    from(project(':viewer:viewer-fx').tasks.named('launcherLibs')) {
+        exclude 'javafx-*'
+    }
+    into appInputDir
+}
+
+// icepdf's licence and NOTICE and the bundled libraries' licences, as lib/legal in the app image; the
+// runtime's own (OpenJDK, OpenJFX) are in lib/runtime/legal
+tasks.register('legal', Sync) {
+    from(rootProject.file('LICENSE'))
+    from(rootProject.file('NOTICE'))
+    from(rootProject.file('licenses')) {
+        into 'licenses'
+    }
+    into legalDir
+}
+
+tasks.register('appImage', Exec) {
+    group = 'distribution'
+    description = 'Builds the viewer as a native application folder with its own Java runtime'
+    dependsOn 'jlinkRuntime', 'appInput', 'legal'
+    inputs.dir runtimeDir
+    inputs.dir legalDir
+    inputs.dir appInputDir
+    inputs.file appIcon
+    inputs.property('version', appVersion)
+    inputs.property('jvmOptions', jvmOptions)
+    outputs.dir appImageDir
+    doFirst {
+        fsOps.delete { delete appImageDir }
+        def viewerJar = appInputDir.get().asFile.listFiles().find { it.name.startsWith('icepdf-viewer-fx-') }
+        executable jdkTool('jpackage')
+        args '--type', 'app-image',
+                '--name', appName,
+                '--app-version', appVersion,
+                '--vendor', 'icepdf',
+                '--copyright', 'Apache License, Version 2.0',
+                '--description', appDescription,
+                '--runtime-image', runtimeDir.get().asFile,
+                '--input', appInputDir.get().asFile,
+                '--main-jar', viewerJar.name,
+                '--main-class', mainClass,
+                '--icon', appIcon,
+                '--app-content', legalDir.get().asFile,
+                '--dest', appImageDir.get().asFile
+        jvmOptions.each { args '--java-options', it }
+    }
+}
+
+// jpackage picks resources out of --resource-dir by name: <launcher>.desktop, control, postinst, prerm...
+tasks.register('linuxResources', Sync) {
+    from 'linux/jpackage'
+    into linuxResourcesDir
+}
+
+[deb: 'graphics', rpm: 'Applications/Publishing'].each { type, category ->
+    tasks.register("linux${type.capitalize()}", Exec) {
+        group = 'distribution'
+        description = "Builds the Linux .${type} package from the app image"
+        onlyIf('jpackage builds Linux packages only on Linux') { isLinux }
+        dependsOn 'appImage', 'linuxResources'
+        def distDir = layout.buildDirectory.dir("dist/${type}")
+        inputs.dir appImageDir
+        inputs.dir linuxResourcesDir
+        inputs.property('maintainer', PACKAGE_MAINTAINER)
+        outputs.dir distDir
+        doFirst {
+            // without it jpackage only says the type is "invalid or unsupported"
+            def builder = type == 'deb' ? 'dpkg-deb' : 'rpmbuild'
+            if (!System.getenv('PATH').split(File.pathSeparator).any { new File(it, builder).canExecute() }) {
+                throw new GradleException("${builder} isn't on the PATH: it builds the .${type} " +
+                        "(${type == 'deb' ? 'a Debian or Ubuntu host has it' : 'on Debian/Ubuntu: sudo apt install rpm'})")
+            }
+            fsOps.delete { delete distDir }
+            executable jdkTool('jpackage')
+            args '--type', type,
+                    '--app-image', new File(appImageDir.get().asFile, appName),
+                    '--name', appName,
+                    '--app-version', appVersion,
+                    '--vendor', 'icepdf',
+                    '--description', appDescription,
+                    '--about-url', homepage,
+                    '--license-file', licenseFile,
+                    '--resource-dir', linuxResourcesDir.get().asFile,
+                    '--linux-package-name', appName,
+                    '--linux-app-category', category,
+                    '--linux-shortcut',
+                    '--dest', distDir.get().asFile
+            if (type == 'deb') {
+                args '--linux-deb-maintainer', PACKAGE_MAINTAINER
+            } else {
+                args '--linux-rpm-license-type', 'Apache-2.0'
+            }
+        }
+    }
+}

@@ -125,7 +125,7 @@ def baseAppendixName  = 'viewer-fx'
 
 
 javafx {
-    version = "22.0.2"
+    version = "${JAVAFX_VERSION}"
     modules = [ 'javafx.base', 'javafx.controls', 'javafx.graphics' ]
 }
 
