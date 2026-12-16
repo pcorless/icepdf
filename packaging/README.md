@@ -7,7 +7,7 @@ The JavaFX viewer as a native application, with its own Java runtime, so users d
 |---|---|---|
 | `./gradlew :packaging:appImage` | `packaging/build/app-image/icepdf-viewer/`: run `bin/icepdf-viewer [file.pdf]` | any OS |
 | `./gradlew :packaging:linuxDeb` | `packaging/build/dist/deb/icepdf-viewer_<deb version>_amd64.deb` | Linux, with `dpkg-deb` |
-| `./gradlew :packaging:linuxRpm` | `packaging/build/dist/rpm/icepdf-viewer-<version>-1.x86_64.rpm` | Linux, with `rpmbuild` (Debian/Ubuntu: `sudo apt install rpm`) |
+| `./gradlew :packaging:linuxRpm` | `packaging/build/dist/rpm/icepdf-viewer-<rpm version>-1.x86_64.rpm` | Linux, with `rpmbuild` (Debian/Ubuntu: `sudo apt install rpm`) |
 | `./gradlew :packaging:appImageBundle` | `packaging/build/dist/appimage/icepdf-viewer-<VERSION>-x86_64.AppImage` | Linux |
 | `./gradlew :packaging:linuxTarGz` | `packaging/build/dist/tar/icepdf-viewer-<VERSION>-linux-x64.tar.gz` | Linux |
 | `./gradlew :packaging:windowsMsi` | `packaging/build/dist/msi/icepdf-viewer-<VERSION>-windows-x64.msi` | Windows, with the WiX Toolset 3 |
@@ -40,9 +40,10 @@ jpackage can't cross-build: each OS builds its own installers.
    isn't used: it installs the menu entry and any `/usr/bin` link from maintainer scripts, so dpkg doesn't
    know those files and a failed script leaves them behind. Here every file belongs to the package, and
    the system's desktop, icon and MIME triggers update their caches. The deb has no maintainer scripts.
-5. **`linuxRpm`** is still jpackage's rpm, with the menu entry from `linux/jpackage/`. It gets tried and
-   brought in line with the deb when CI builds it.
-
+5. **`linuxRpm`** builds an rpm with the same files, taken from the deb's layout, from
+   `linux/rpm/icepdf-viewer.spec`. Its requirements come from the native code's sonames
+   (`libgtk-3.so.0()(64bit)`...), which resolve on any rpm distribution whatever its package names; the
+   libraries the package carries itself are left out. The licence goes in `/usr/share/licenses/icepdf-viewer`.
 6. **`appDir` / `appImageBundle`** put the app image in an AppDir, with `linux/appimage/AppRun`, the desktop
    entry and the icons, and pack it with appimagetool. appimagetool and the AppImage runtime are downloaded
    at pinned versions and checked against pinned SHA-256s. appimagetool is itself an AppImage, run with
@@ -64,7 +65,10 @@ jpackage can't cross-build: each OS builds its own installers.
 `.github/workflows/installers.yml` builds everything on GitHub's hosted runners, which are free for a
 public repository:
 
-- **Linux job** (ubuntu-22.04): deb, rpm, AppImage, tarball.
+- **Linux job** (ubuntu-22.04): deb, rpm, AppImage, tarball, and the deb's and rpm's metadata in the log.
+- **Install test:** installs the deb on Ubuntu 22.04 and 24.04 and Debian 12, and the rpm on Fedora and
+  openSUSE Leap, in clean containers. It checks the link, menu entry and icon, that every library the
+  native code needs resolves (`ldd`), and that removing the package leaves nothing behind.
 - **Windows job** (windows-2022, which has WiX 3): MSI, zip.
 - **Triggers:** a `v*` tag, a pull request touching the packaging, or a manual run.
 - **On a tag**, the `release` job attaches the installers and a `SHA256SUMS` to that tag's GitHub release,
@@ -108,6 +112,6 @@ DEBIAN/control, DEBIAN/md5sums
 
 - `PACKAGE_MAINTAINER` in `gradle.properties` is the deb's Maintainer address; jpackage writes the field as `icepdf <address>`.
 - The app image's version is `VERSION` without its suffix, since jpackage takes only numbers.
-- The deb's version: a release is `8.1.0-1`; a snapshot is `8.1.0~snapshot.<UTC yyyyMMddHHmm>-1`; a
+- The deb's and rpm's version (the rpm's Release is the `-1`): a release is `8.1.0-1`; a snapshot is `8.1.0~snapshot.<UTC yyyyMMddHHmm>-1`; a
   `RELEASE_TYPE` such as `rc1` gives `8.1.0~rc1-1`. The tilde sorts before the release, so apt upgrades
   a snapshot or release candidate to the release, and later snapshots sort after earlier ones.

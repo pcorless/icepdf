@@ -3,7 +3,7 @@
 //
 //   ./gradlew :packaging:appImage   build/app-image/icepdf-viewer, run with bin/icepdf-viewer [file.pdf]
 //   ./gradlew :packaging:linuxDeb   build/dist/deb/icepdf-viewer_<deb version>_amd64.deb
-//   ./gradlew :packaging:linuxRpm   build/dist/rpm/icepdf-viewer-<version>-1.x86_64.rpm (needs rpmbuild)
+//   ./gradlew :packaging:linuxRpm   build/dist/rpm/icepdf-viewer-<rpm version>-1.x86_64.rpm (needs rpmbuild)
 //   ./gradlew :packaging:appImageBundle   build/dist/appimage/icepdf-viewer-<VERSION>-x86_64.AppImage
 //   ./gradlew :packaging:linuxTarGz build/dist/tar/icepdf-viewer-<VERSION>-linux-x64.tar.gz
 //   ./gradlew :packaging:windowsMsi build/dist/msi/icepdf-viewer-<VERSION>-windows-x64.msi (needs the WiX Toolset 3)
@@ -105,7 +105,6 @@ def jmodsDir = layout.buildDirectory.dir("javafx-jmods/${JAVAFX_VERSION}-${fxPla
 def runtimeDir = layout.buildDirectory.dir('runtime')
 def appInputDir = layout.buildDirectory.dir('app-input')
 def appImageDir = layout.buildDirectory.dir('app-image')
-def linuxResourcesDir = layout.buildDirectory.dir('jpackage-resources/linux')
 // the launcher's icon: Windows takes an .ico, Linux a PNG
 def appIcon = isWindows ? file('windows/icepdf.ico')
         : rootProject.file('viewer/viewer-fx/src/main/resources/org/icepdf/fx/images/icepdf-app-icon-256x256.png')
@@ -220,10 +219,13 @@ def debVersion = (VERSION.endsWith('-SNAPSHOT')
         ? "${appVersion}~snapshot.${new Date().format('yyyyMMddHHmm', TimeZone.getTimeZone('UTC'))}"
         : RELEASE_TYPE?.trim() ? "${appVersion}~${RELEASE_TYPE.trim().toLowerCase(Locale.ROOT)}" : appVersion) + '-1'
 
+// the tool's path on the PATH, or a failure saying how to get it
 def requireOnPath = { String tool, String hint ->
-    if (!System.getenv('PATH').split(File.pathSeparator).any { new File(it, tool).canExecute() }) {
+    def found = System.getenv('PATH').split(File.pathSeparator).collect { new File(it, tool) }.find { it.canExecute() }
+    if (!found) {
         throw new GradleException("${tool} isn't on the PATH (${hint})")
     }
+    found
 }
 
 // The deb is put together here rather than by jpackage, whose deb installs the menu entry and adds any
@@ -324,50 +326,52 @@ tasks.register('linuxDeb', Exec) {
     inputs.dir debRootDir
     outputs.dir distDir
     doFirst {
-        requireOnPath('dpkg-deb', 'a Debian or Ubuntu host has it')
+        def dpkgDeb = requireOnPath('dpkg-deb', 'a Debian or Ubuntu host has it')
         fsOps.delete { delete distDir }
         distDir.get().asFile.mkdirs()
-        executable 'dpkg-deb'
+        executable dpkgDeb
         args '--root-owner-group', '-Zxz', '--build', debRootDir.get().asFile,
                 new File(distDir.get().asFile, "${appName}_${debVersion}_amd64.deb")
     }
 }
 
-// The rpm is still jpackage's, with the menu entry from linux/jpackage; it's tried and brought in line
-// with the deb (its own files, the /usr/bin link) when CI builds it.
-tasks.register('linuxResources', Sync) {
-    from 'linux/jpackage'
-    into linuxResourcesDir
-}
-
+// The rpm carries the same files as the deb, taken from the deb's layout, and is built by rpmbuild from
+// linux/rpm/icepdf-viewer.spec. Its version is the deb's: Version 8.1.0~snapshot.<time>, Release 1.
 tasks.register('linuxRpm', Exec) {
     group = 'distribution'
-    description = 'Builds the Linux .rpm package from the app image'
+    description = 'Builds the Linux .rpm package from the app image (needs rpmbuild)'
     onlyIf('builds only on Linux') { isLinux }
-    dependsOn 'appImage', 'linuxResources'
+    dependsOn 'debRoot'
     def distDir = layout.buildDirectory.dir('dist/rpm')
-    inputs.dir appImageDir
-    inputs.dir linuxResourcesDir
+    def topDir = layout.buildDirectory.dir('rpmbuild')
+    inputs.dir debRootDir
+    inputs.file 'linux/rpm/icepdf-viewer.spec'
     outputs.dir distDir
     doFirst {
-        // without it jpackage only says the type is "invalid or unsupported"
-        requireOnPath('rpmbuild', 'on Debian/Ubuntu: sudo apt install rpm')
-        fsOps.delete { delete distDir }
-        executable jdkTool('jpackage')
-        args '--type', 'rpm',
-                '--app-image', new File(appImageDir.get().asFile, appName),
-                '--name', appName,
-                '--app-version', appVersion,
-                '--vendor', 'icepdf',
-                '--description', appDescription,
-                '--about-url', homepage,
-                '--license-file', licenseFile,
-                '--resource-dir', linuxResourcesDir.get().asFile,
-                '--linux-package-name', appName,
-                '--linux-app-category', 'Applications/Publishing',
-                '--linux-rpm-license-type', 'Apache-2.0',
-                '--linux-shortcut',
-                '--dest', distDir.get().asFile
+        def rpmbuild = requireOnPath('rpmbuild', 'on Debian/Ubuntu: sudo apt install rpm')
+        fsOps.delete { delete distDir, topDir }
+        def root = debRootDir.get().asFile
+        // the libraries the package carries, which its own sonames needn't be required for, as a POSIX
+        // regular expression with its backslashes doubled, as a spec's macros take them
+        def bundled = fileTree(root) { include '**/*.so', '**/*.so.*' }.files*.name.unique().sort()
+                .collect { it.replaceAll(/[.+]/) { c -> '\\\\' + c } }
+        def spec = new File(topDir.get().asFile, 'SPECS/icepdf-viewer.spec')
+        spec.parentFile.mkdirs()
+        spec.text = file('linux/rpm/icepdf-viewer.spec').text
+                .replace('@BUNDLED_LIBS@', bundled.join('|'))
+                .replace('@NAME@', appName)
+                .replace('@VERSION@', debVersion.replaceFirst(/-1$/, ''))
+                .replace('@HOMEPAGE@', homepage)
+                .replace('@MAINTAINER@', PACKAGE_MAINTAINER)
+                .replace('@ROOT@', root.path)
+                .replace('@LICENSE@', licenseFile.path)
+                .replace('@APP_ID@', appId)
+        executable rpmbuild
+        args '-bb', '--target', 'x86_64',
+                '--define', "_topdir ${topDir.get().asFile}",
+                '--define', "_rpmdir ${distDir.get().asFile}",
+                '--define', '_build_name_fmt %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm',
+                spec
     }
 }
 
