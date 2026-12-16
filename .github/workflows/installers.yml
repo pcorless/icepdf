@@ -1,0 +1,106 @@
+name: Installers
+
+# Builds the JavaFX viewer's native installers (GH-147; see packaging/README.md). jpackage can't
+# cross-build, so each OS builds its own. On a v* tag the installers and their SHA256SUMS are attached to
+# that tag's GitHub release, a new draft release if there's none yet; otherwise they're the run's artifacts.
+
+on:
+  push:
+    tags: [ 'v*' ]
+  pull_request:
+    paths:
+      - 'packaging/**'
+      - '.github/workflows/installers.yml'
+      - 'viewer/viewer-fx/build.gradle'
+      - 'gradle.properties'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # the toolchains the build uses (11 core, 17 viewer, 21 packaging), from setup-java rather than downloaded
+  GRADLE_TOOLCHAINS: >-
+    -Porg.gradle.java.installations.fromEnv=JAVA_HOME_11_X64,JAVA_HOME_17_X64,JAVA_HOME_21_X64
+    -Porg.gradle.java.installations.auto-download=false
+
+jobs:
+  linux:
+    # the oldest supported Ubuntu, so nothing built here asks for a newer system than users have
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            11
+            17
+            21
+          cache: gradle
+      - name: Install rpmbuild
+        run: sudo apt-get update && sudo apt-get install -y rpm
+      - name: Build the deb, rpm, AppImage and tarball
+        run: ./gradlew --no-daemon $GRADLE_TOOLCHAINS :packaging:linuxDeb :packaging:linuxRpm :packaging:appImageBundle :packaging:linuxTarGz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-linux
+          path: |
+            packaging/build/dist/deb/*.deb
+            packaging/build/dist/rpm/*.rpm
+            packaging/build/dist/appimage/*.AppImage
+            packaging/build/dist/tar/*.tar.gz
+          if-no-files-found: error
+
+  windows:
+    # has the WiX Toolset 3 that JDK 21's jpackage builds MSIs with
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            11
+            17
+            21
+          cache: gradle
+      - name: Build the MSI and zip
+        shell: bash
+        run: ./gradlew --no-daemon $GRADLE_TOOLCHAINS :packaging:windowsMsi :packaging:windowsZip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-windows
+          path: |
+            packaging/build/dist/msi/*.msi
+            packaging/build/dist/zip/*.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [ linux, windows ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          find . -mindepth 2 -type f -exec mv {} . \;
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+      - name: Attach to the release
+        working-directory: dist
+        run: |
+          gh release view "$TAG" > /dev/null 2>&1 ||
+              gh release create "$TAG" --draft --verify-tag --title "icepdf ${TAG#v}" --notes "Installers for icepdf ${TAG#v}."
+          gh release upload "$TAG" * --clobber

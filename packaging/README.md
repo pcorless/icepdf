@@ -8,6 +8,10 @@ The JavaFX viewer as a native application, with its own Java runtime, so users d
 | `./gradlew :packaging:appImage` | `packaging/build/app-image/icepdf-viewer/`: run `bin/icepdf-viewer [file.pdf]` | any OS |
 | `./gradlew :packaging:linuxDeb` | `packaging/build/dist/deb/icepdf-viewer_<deb version>_amd64.deb` | Linux, with `dpkg-deb` |
 | `./gradlew :packaging:linuxRpm` | `packaging/build/dist/rpm/icepdf-viewer-<version>-1.x86_64.rpm` | Linux, with `rpmbuild` (Debian/Ubuntu: `sudo apt install rpm`) |
+| `./gradlew :packaging:appImageBundle` | `packaging/build/dist/appimage/icepdf-viewer-<VERSION>-x86_64.AppImage` | Linux |
+| `./gradlew :packaging:linuxTarGz` | `packaging/build/dist/tar/icepdf-viewer-<VERSION>-linux-x64.tar.gz` | Linux |
+| `./gradlew :packaging:windowsMsi` | `packaging/build/dist/msi/icepdf-viewer-<VERSION>-windows-x64.msi` | Windows, with the WiX Toolset 3 |
+| `./gradlew :packaging:windowsZip` | `packaging/build/dist/zip/icepdf-viewer-<VERSION>-windows-x64.zip` | Windows |
 
 jpackage can't cross-build: each OS builds its own installers.
 
@@ -38,6 +42,42 @@ jpackage can't cross-build: each OS builds its own installers.
    the system's desktop, icon and MIME triggers update their caches. The deb has no maintainer scripts.
 5. **`linuxRpm`** is still jpackage's rpm, with the menu entry from `linux/jpackage/`. It gets tried and
    brought in line with the deb when CI builds it.
+
+6. **`appDir` / `appImageBundle`** put the app image in an AppDir, with `linux/appimage/AppRun`, the desktop
+   entry and the icons, and pack it with appimagetool. appimagetool and the AppImage runtime are downloaded
+   at pinned versions and checked against pinned SHA-256s. appimagetool is itself an AppImage, run with
+   `APPIMAGE_EXTRACT_AND_RUN=1` so it needs no FUSE. The AppImage has no AppStream metainfo yet
+   (`--no-appstream`); that comes in phase 3. The runtime's licences, and where its source is, go in
+   `usr/share/doc/icepdf-viewer/appimage-runtime` (from `linux/appimage/licenses`).
+   **`linuxTarGz`** packs the same app image as a tarball, for systems where an AppImage can't run.
+7. **`windowsMsi` / `windowsZip`** (on Windows only):
+   - The app image there is named `icepdf Viewer`, which the launcher, the Start menu entry and the install
+     folder all take, and its icon is `windows/icepdf.ico`.
+   - The MSI installs per user, without admin rights, with a Start menu entry (in an "icepdf" group), a
+     desktop shortcut and .pdf under "Open with" (`windows/pdf-association.properties`).
+   - Its upgrade UUID in `build.gradle` must never change: it's what makes a newer MSI replace the
+     installed one.
+   - The zip is the app image, to run without installing.
+
+## CI
+
+`.github/workflows/installers.yml` builds everything on GitHub's hosted runners, which are free for a
+public repository:
+
+- **Linux job** (ubuntu-22.04): deb, rpm, AppImage, tarball.
+- **Windows job** (windows-2022, which has WiX 3): MSI, zip.
+- **Triggers:** a `v*` tag, a pull request touching the packaging, or a manual run.
+- **On a tag**, the `release` job attaches the installers and a `SHA256SUMS` to that tag's GitHub release,
+  creating a draft release if there's none yet. Otherwise the installers are the run's artifacts.
+
+## What the packages carry from others
+
+| What | Licence | Where |
+|---|---|---|
+| OpenJDK runtime (Temurin 21, jlinked) | GPLv2 with the Classpath Exception | every package; notices in `lib/runtime/legal` |
+| OpenJFX (Gluon jmods) | GPLv2 with the Classpath Exception | every package; notices in `lib/runtime/legal/javafx.*` |
+| AppImage runtime (type2-runtime 20251108, unmodified) | MIT; statically links libfuse 3.15.0 (LGPL-2.1), squashfuse, zstd, zlib, mimalloc, musl | the AppImage's first bytes; licences and source in `usr/share/doc/icepdf-viewer/appimage-runtime` |
+| appimagetool, WiX, jpackage | build tools only, not shipped | |
 
 ## The deb
 

@@ -4,6 +4,10 @@
 //   ./gradlew :packaging:appImage   build/app-image/icepdf-viewer, run with bin/icepdf-viewer [file.pdf]
 //   ./gradlew :packaging:linuxDeb   build/dist/deb/icepdf-viewer_<deb version>_amd64.deb
 //   ./gradlew :packaging:linuxRpm   build/dist/rpm/icepdf-viewer-<version>-1.x86_64.rpm (needs rpmbuild)
+//   ./gradlew :packaging:appImageBundle   build/dist/appimage/icepdf-viewer-<VERSION>-x86_64.AppImage
+//   ./gradlew :packaging:linuxTarGz build/dist/tar/icepdf-viewer-<VERSION>-linux-x64.tar.gz
+//   ./gradlew :packaging:windowsMsi build/dist/msi/icepdf-viewer-<VERSION>-windows-x64.msi (needs the WiX Toolset 3)
+//   ./gradlew :packaging:windowsZip build/dist/zip/icepdf-viewer-<VERSION>-windows-x64.zip
 //
 // jpackage can't cross-build: each OS makes its own installers. See packaging/README.md.
 
@@ -63,6 +67,10 @@ def packagingJdk = javaToolchains.launcherFor {
 }.map { it.metadata.installationPath.asFile }
 def jdkTool = { String name -> new File(packagingJdk.get(), "bin/${name}${isWindows ? '.exe' : ''}").path }
 
+// On Windows the launcher, Start menu entry and install folder are all named for it, so they read as the
+// product does; elsewhere it's the command name.
+def launcherName = isWindows ? 'icepdf Viewer' : appName
+
 def fsOps = project.services.get(FileSystemOperations)
 def archiveOps = project.services.get(ArchiveOperations)
 
@@ -78,12 +86,29 @@ def sha256 = { File file ->
     digest.digest().encodeHex().toString()
 }
 
+// Downloads url to file unless it's there already with the expected SHA-256, and fails on any other.
+def download = { String url, File file, String expected ->
+    if (file.isFile() && sha256(file) == expected) {
+        return
+    }
+    println "Downloading ${url}"
+    file.parentFile.mkdirs()
+    URI.create(url).toURL().withInputStream { input -> file.withOutputStream { it << input } }
+    def actual = sha256(file)
+    if (actual != expected) {
+        file.delete()
+        throw new GradleException("${url}: SHA-256 is ${actual}, expected ${expected}")
+    }
+}
+
 def jmodsDir = layout.buildDirectory.dir("javafx-jmods/${JAVAFX_VERSION}-${fxPlatform}")
 def runtimeDir = layout.buildDirectory.dir('runtime')
 def appInputDir = layout.buildDirectory.dir('app-input')
 def appImageDir = layout.buildDirectory.dir('app-image')
 def linuxResourcesDir = layout.buildDirectory.dir('jpackage-resources/linux')
-def appIcon = rootProject.file('viewer/viewer-fx/src/main/resources/org/icepdf/fx/images/icepdf-app-icon-256x256.png')
+// the launcher's icon: Windows takes an .ico, Linux a PNG
+def appIcon = isWindows ? file('windows/icepdf.ico')
+        : rootProject.file('viewer/viewer-fx/src/main/resources/org/icepdf/fx/images/icepdf-app-icon-256x256.png')
 def licenseFile = rootProject.file('licenses/ApacheLICENSE-2.0.txt')
 def legalDir = layout.buildDirectory.dir('legal/legal')
 
@@ -101,17 +126,7 @@ tasks.register('javafxJmods') {
             throw new GradleException("No pinned checksum for the JavaFX ${version} jmods on ${fxPlatform}: add it to packaging/build.gradle")
         }
         def zipFile = zip.get().asFile
-        if (!zipFile.isFile() || sha256(zipFile) != expected) {
-            def url = "https://download2.gluonhq.com/openjfx/${version}/${name}"
-            logger.lifecycle("Downloading ${url}")
-            zipFile.parentFile.mkdirs()
-            URI.create(url).toURL().withInputStream { input -> zipFile.withOutputStream { it << input } }
-            def actual = sha256(zipFile)
-            if (actual != expected) {
-                zipFile.delete()
-                throw new GradleException("${name}: SHA-256 is ${actual}, expected ${expected}")
-            }
-        }
+        download("https://download2.gluonhq.com/openjfx/${version}/${name}", zipFile, expected)
         fsOps.sync {
             from(archiveOps.zipTree(zipFile)) {
                 include '**/*.jmod'
@@ -182,7 +197,7 @@ tasks.register('appImage', Exec) {
         def viewerJar = appInputDir.get().asFile.listFiles().find { it.name.startsWith('icepdf-viewer-fx-') }
         executable jdkTool('jpackage')
         args '--type', 'app-image',
-                '--name', appName,
+                '--name', launcherName,
                 '--app-version', appVersion,
                 '--vendor', 'icepdf',
                 '--copyright', 'Apache License, Version 2.0',
@@ -354,4 +369,158 @@ tasks.register('linuxRpm', Exec) {
                 '--linux-shortcut',
                 '--dest', distDir.get().asFile
     }
+}
+
+// ---- AppImage --------------------------------------------------------------------------------------------
+// One file that runs on most Linux distributions without installing: the app image in an AppDir, packed
+// by appimagetool with the AppImage runtime in front. Both are pinned: appimagetool's continuous build
+// changes under us, and it would otherwise download the runtime itself.
+def appImageTools = [
+        'x86_64' : [tool   : 'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0',
+                    runtime: '2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d'],
+        'aarch64': [tool   : 'f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158',
+                    runtime: '00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444']]
+def appImageToolVersion = '1.9.1'
+def appImageRuntimeVersion = '20251108'
+def appImageArch = fxPlatform.endsWith('aarch64') ? 'aarch64' : 'x86_64'
+def appDirDir = layout.buildDirectory.dir('AppDir')
+
+tasks.register('appImageTools') {
+    description = "Downloads appimagetool ${appImageToolVersion} and the AppImage runtime ${appImageRuntimeVersion}"
+    def tool = layout.buildDirectory.file("downloads/appimagetool-${appImageToolVersion}-${appImageArch}.AppImage")
+    def runtime = layout.buildDirectory.file("downloads/appimage-runtime-${appImageRuntimeVersion}-${appImageArch}")
+    outputs.files tool, runtime
+    doLast {
+        def sums = appImageTools[appImageArch]
+        download("https://github.com/AppImage/appimagetool/releases/download/${appImageToolVersion}/appimagetool-${appImageArch}.AppImage",
+                tool.get().asFile, sums.tool)
+        download("https://github.com/AppImage/type2-runtime/releases/download/${appImageRuntimeVersion}/runtime-${appImageArch}",
+                runtime.get().asFile, sums.runtime)
+        tool.get().asFile.setExecutable(true)
+    }
+}
+
+tasks.register('appDir', Sync) {
+    description = 'Lays out the AppImage\'s AppDir'
+    dependsOn 'appImage'
+    from(appImageDir.map { it.dir(appName) }) {
+        into "opt/${appName}"
+    }
+    from('linux/appimage/AppRun')
+    from("linux/${appId}.desktop")
+    // appimagetool takes the icon the desktop entry names from the AppDir's top, and makes .DirIcon of it
+    from(new File(iconDir, 'icepdf-app-icon-256x256.png')) {
+        rename { "${appId}.png" }
+    }
+    iconSizes.each { size ->
+        from(new File(iconDir, "icepdf-app-icon-${size}x${size}.png")) {
+            into "usr/share/icons/hicolor/${size}x${size}/apps"
+            rename { "${appId}.png" }
+        }
+    }
+    from('linux/icepdf.svg') {
+        into 'usr/share/icons/hicolor/scalable/apps'
+        rename { "${appId}.svg" }
+    }
+    // the AppImage runtime's licences, libfuse's LGPL among them, and where its source is
+    from('linux/appimage/licenses') {
+        into "usr/share/doc/${appName}/appimage-runtime"
+    }
+    into appDirDir
+    doFirst { fsOps.delete { delete appDirDir } }
+    doLast { new File(appDirDir.get().asFile, 'AppRun').setExecutable(true, false) }
+}
+
+tasks.register('appImageBundle', Exec) {
+    group = 'distribution'
+    description = 'Builds the Linux AppImage from the app image'
+    onlyIf('builds only on Linux') { isLinux }
+    dependsOn 'appDir', 'appImageTools'
+    def distDir = layout.buildDirectory.dir('dist/appimage')
+    inputs.dir appDirDir
+    outputs.dir distDir
+    doFirst {
+        fsOps.delete { delete distDir }
+        distDir.get().asFile.mkdirs()
+        def downloads = layout.buildDirectory.dir('downloads').get().asFile
+        executable new File(downloads, "appimagetool-${appImageToolVersion}-${appImageArch}.AppImage")
+        // appimagetool is an AppImage itself: extracting it runs it where FUSE isn't available, as in CI
+        environment 'APPIMAGE_EXTRACT_AND_RUN', '1'
+        environment 'ARCH', appImageArch
+        args '--no-appstream',
+                '--runtime-file', new File(downloads, "appimage-runtime-${appImageRuntimeVersion}-${appImageArch}"),
+                appDirDir.get().asFile,
+                new File(distDir.get().asFile, "${appName}-${VERSION}-${appImageArch}.AppImage")
+    }
+}
+
+// The app image as a tarball, for systems where an AppImage can't run (no FUSE, as in some containers and
+// locked-down machines): unpack it anywhere and run icepdf-viewer/bin/icepdf-viewer.
+tasks.register('linuxTarGz', Tar) {
+    group = 'distribution'
+    description = 'Packs the Linux app image as a .tar.gz, to run without installing'
+    onlyIf('builds only on Linux') { isLinux }
+    dependsOn 'appImage'
+    from(appImageDir)
+    // Gradle's archives are reproducible by default, which drops the launcher's execute bit: 755 for what's
+    // executable in the app image, 644 for the rest
+    eachFile { details ->
+        def mode = details.file.canExecute() ? 'rwxr-xr-x' : 'rw-r--r--'
+        details.permissions { unix(mode) }
+    }
+    dirPermissions { unix('rwxr-xr-x') }
+    compression = Compression.GZIP
+    archiveFileName = "${appName}-${VERSION}-linux-${fxPlatform.endsWith('aarch64') ? 'aarch64' : 'x64'}.tar.gz"
+    destinationDirectory = layout.buildDirectory.dir('dist/tar')
+}
+
+// ---- Windows ---------------------------------------------------------------------------------------------
+// The MSI installs per user, without admin rights, into %LOCALAPPDATA%\icepdf Viewer, with a Start menu
+// entry, a desktop shortcut and .pdf in "Open with". The upgrade code is fixed for good: it's what makes a
+// newer MSI replace an installed one instead of installing beside it.
+def windowsUpgradeUuid = '5a22da91-b5f8-470a-a9ff-08aabc4c1d38'
+
+tasks.register('windowsMsi', Exec) {
+    group = 'distribution'
+    description = 'Builds the Windows .msi installer from the app image (needs the WiX Toolset 3)'
+    onlyIf('builds only on Windows') { isWindows }
+    dependsOn 'appImage'
+    def distDir = layout.buildDirectory.dir('dist/msi')
+    inputs.dir appImageDir
+    inputs.file 'windows/pdf-association.properties'
+    outputs.dir distDir
+    doFirst {
+        fsOps.delete { delete distDir }
+        executable jdkTool('jpackage')
+        args '--type', 'msi',
+                '--app-image', new File(appImageDir.get().asFile, launcherName),
+                '--name', launcherName,
+                '--app-version', appVersion,
+                '--vendor', 'icepdf',
+                '--description', appDescription,
+                '--about-url', homepage,
+                '--license-file', licenseFile,
+                '--file-associations', file('windows/pdf-association.properties'),
+                '--win-menu', '--win-menu-group', 'icepdf',
+                '--win-shortcut',
+                '--win-dir-chooser',
+                '--win-per-user-install',
+                '--win-upgrade-uuid', windowsUpgradeUuid,
+                '--dest', distDir.get().asFile
+    }
+    // jpackage names it for the product, "icepdf Viewer-8.1.0.msi"; named as the other downloads are instead
+    doLast {
+        def msi = distDir.get().asFile.listFiles().find { it.name.endsWith('.msi') }
+        msi.renameTo(new File(msi.parentFile, "${appName}-${VERSION}-windows-x64.msi"))
+    }
+}
+
+tasks.register('windowsZip', Zip) {
+    group = 'distribution'
+    description = 'Zips the Windows app image, to run without installing'
+    onlyIf('builds only on Windows') { isWindows }
+    dependsOn 'appImage'
+    from(appImageDir)
+    archiveFileName = "${appName}-${VERSION}-windows-x64.zip"
+    destinationDirectory = layout.buildDirectory.dir('dist/zip')
 }
