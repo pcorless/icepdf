@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=icepdf Viewer
+GenericName=PDF Viewer
+Comment=View and annotate PDF documents
+Exec=icepdf-viewer %F
+TryExec=icepdf-viewer
+Icon=io.github.pcorless.icepdf
+Terminal=false
+Categories=Office;Viewer;
+MimeType=application/pdf;
+Keywords=PDF;Viewer;Document;Annotate;
+StartupNotify=true
+StartupWMClass=org.icepdf.fx.ri.app.ViewerApp
