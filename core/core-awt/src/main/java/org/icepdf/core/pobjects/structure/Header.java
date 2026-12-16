@@ -15,6 +15,8 @@
  */
 package org.icepdf.core.pobjects.structure;
 
+import org.icepdf.core.util.ByteBufferUtil;
+
 import java.nio.ByteBuffer;
 
 /**
@@ -28,7 +30,6 @@ public class Header {
 
     //                                                          %   P   D   F   -
     private static final byte[] PDF_VERSION_MARKER = new byte[]{37, 80, 68, 70, 45};
-    private static final int PDF_VERSION_LENGTH = 8;
 
     // todo add parsing module.
     private boolean isLinearized;
@@ -42,31 +43,20 @@ public class Header {
         ByteBuffer headerBuffer = byteBuffer.slice();
         byteBuffer.limit(byteBuffer.capacity());
 
-        int matchPosition = 0;
-        int matchLength = PDF_VERSION_MARKER.length - 1;
-        while (headerBuffer.hasRemaining()) {
-            if (headerBuffer.get() == PDF_VERSION_MARKER[matchPosition]) {
-                if (matchPosition == matchLength) {
-                    break;
-                }
-                matchPosition++;
-            } else {
-                matchPosition = 0;
-            }
-        }
-        // check if we found the version flags.
-        if (matchPosition == matchLength) {
+        boolean found = ByteBufferUtil.findString(headerBuffer, PDF_VERSION_MARKER);
+        // where %PDF- starts, taken before the version is read: a version cut short reads nothing
+        int markerStart = found ? headerBuffer.position() - PDF_VERSION_MARKER.length : 0;
+        if (found) {
             versionMarkerFound = true;
             version = parseVersion(headerBuffer);
         } else {
             version = 1.0;
         }
 
-        // check for some bad bytes.  Only when the marker was found: without one the scan ran to the end of
-        // the window, and slicing there would throw away the start of a headerless file.
-        if (versionMarkerFound && headerBuffer.position() > PDF_VERSION_LENGTH) {
-            int offset = headerBuffer.position() - PDF_VERSION_LENGTH;
-            byteBuffer.position(offset);
+        // cut off any junk before the marker.  Only when the marker was found: without one the scan ran to the
+        // end of the window, and slicing there would throw away the start of a headerless file.
+        if (markerStart > 0) {
+            byteBuffer.position(markerStart);
             byteBuffer = byteBuffer.slice();
         } else {
             byteBuffer.position(0);

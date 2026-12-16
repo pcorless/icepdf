@@ -50,6 +50,8 @@ import java.util.logging.Logger;
     private static final byte[] STREAM_MARKER = "stream".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] PAGE_MARKER = "/Page".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] CATALOG_MARKER = "/Catalog".getBytes(StandardCharsets.US_ASCII);
+    /** Trailer keywords tried, from the end back, for one followed by a dictionary. */
+    private static final int MAX_TRAILER_ATTEMPTS = 16;
 
     private final Library library;
 
@@ -97,6 +99,12 @@ import java.util.logging.Logger;
             int objectStart = ByteBufferUtil.findReverseString(byteBuffer, pos, 0, Parser.OBJ_MARKER);
             if (objectStart == pos || objectStart <= 0) {
                 break;
+            }
+            int afterKeyword = objectStart + Parser.OBJ_MARKER.length;
+            if (afterKeyword < byteBuffer.limit() && !ByteBufferUtil.isDelimiter(byteBuffer.get(afterKeyword))) {
+                // " obj" running on into a word, such as "1 0 objection" in a string
+                pos = objectStart;
+                continue;
             }
             int generation;
             int objectNumber;
@@ -160,12 +168,24 @@ import java.util.logging.Logger;
      */
     private DictionaryEntries findTrailerDictionary(ByteBuffer byteBuffer, Lexer lexer, Parser parser,
                                                     CrossReferenceRoot crossReferenceRoot) throws IOException {
-        int trailerPosition = ByteBufferUtil.findReverseString(byteBuffer, byteBuffer.limit(), 0,
-                Parser.TRAILER_MARKER);
-        if (trailerPosition != byteBuffer.limit()) {
+        // the last trailer keyword followed by a dictionary: a later one can be the word in a stream or a string
+        int searchTo = byteBuffer.limit();
+        for (int attempt = 0; attempt < MAX_TRAILER_ATTEMPTS; attempt++) {
+            // any occurrence: a writer can glue it to what's before (endobjtrailer); a dictionary must follow
+            int trailerPosition = ByteBufferUtil.lastIndexOf(byteBuffer, 0, searchTo, Parser.TRAILER_MARKER);
+            if (trailerPosition < 0) {
+                break;
+            }
+            searchTo = trailerPosition;
             byteBuffer.position(trailerPosition + Parser.TRAILER_MARKER.length);
             lexer.setByteBuffer(byteBuffer);
-            Object object = lexer.nextToken();
+            Object object;
+            try {
+                object = lexer.nextToken();
+            } catch (RuntimeException e) {
+                // stream bytes after the word, say: try the one before
+                continue;
+            }
             if (object instanceof DictionaryEntries) {
                 DictionaryEntries xRefDictionary = (DictionaryEntries) object;
                 // on the long shot that the cross-reference stream it names is valid, take it too
@@ -184,8 +204,12 @@ import java.util.logging.Logger;
         }
 
         // no trailer keyword, so the file may carry a cross-reference stream instead
-        int xRefPosition = ByteBufferUtil.findReverseString(byteBuffer, byteBuffer.limit(),
-                Math.max(0, byteBuffer.limit() - 1024), Parser.XREF_MARKER);
+        // not the xref at the end of startxref
+        int xRefPosition = Parser.lastIndexOfXref(byteBuffer, Math.max(0, byteBuffer.limit() - 1024),
+                byteBuffer.limit());
+        if (xRefPosition < 0) {
+            xRefPosition = byteBuffer.limit();
+        }
         try {
             CrossReferenceStream crossReferenceStream =
                     (CrossReferenceStream) parser.getCrossReference(byteBuffer, xRefPosition);

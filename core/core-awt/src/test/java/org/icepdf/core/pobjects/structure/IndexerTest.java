@@ -103,6 +103,92 @@ public class IndexerTest {
         assertEquals(200, first.getMediaBox().getWidth(), 0.01);
     }
 
+    @DisplayName("a cross-reference table glued to the object before it is read, not rebuilt (GH-732)")
+    @Test
+    public void aGluedCrossReferenceIsRead() throws Exception {
+        // "endobjxref": startxref points at the xref glued to endobj, as some writers leave it
+        StringBuilder pdf = new StringBuilder("%PDF-1.4\n");
+        int[] offsets = new int[4];
+        offsets[1] = pdf.length();
+        pdf.append("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        offsets[2] = pdf.length();
+        pdf.append("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+        offsets[3] = pdf.length();
+        pdf.append("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj");
+        int xref = pdf.length();
+        pdf.append("xref\r\n0 4\r\n0000000000 65535 f\r\n");
+        for (int i = 1; i <= 3; i++) {
+            pdf.append(String.format("%010d 00000 n\r\n", offsets[i]));
+        }
+        pdf.append("trailer\r\n<< /Root 1 0 R /Size 4 >>\r\nstartxref\r\n").append(xref).append("\r\n%%EOF\r\n");
+
+        java.util.List<String> warnings = new java.util.ArrayList<>();
+        java.util.logging.Logger logger = java.util.logging.Logger.getLogger(Document.class.getName());
+        java.util.logging.Handler handler = new java.util.logging.Handler() {
+            public void publish(java.util.logging.LogRecord r) {
+                warnings.add(String.valueOf(r.getMessage()));
+            }
+            public void flush() {
+            }
+            public void close() {
+            }
+        };
+        logger.addHandler(handler);
+        try {
+            Document document = new Document();
+            document.setByteArray(pdf.toString().getBytes(StandardCharsets.ISO_8859_1), 0, pdf.length(),
+                    "glued.pdf");
+            assertEquals(1, document.getNumberOfPages());
+            assertTrue(warnings.stream().noneMatch(w -> w.contains("reindexing")), "not rebuilt: " + warnings);
+        } finally {
+            logger.removeHandler(handler);
+        }
+    }
+
+    @DisplayName("a trailer keyword in a stream after the real trailer is passed over (GH-732)")
+    @Test
+    public void aTrailerWordInALaterStreamIsPassedOver() throws Exception {
+        // the rebuild takes the last trailer keyword; here that's the word in an appended content stream,
+        // followed by ")" rather than a dictionary, and the real trailer, with its /Info, was lost
+        String content = "BT (trailer) Tj ET";
+        StringBuilder pdf = new StringBuilder("%PDF-1.4\n");
+        pdf.append("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        pdf.append("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+        pdf.append("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj\n");
+        pdf.append("4 0 obj\n<< /Title (Kept) >>\nendobj\n");
+        pdf.append("trailer\n<< /Root 1 0 R /Size 6 /Info 4 0 R >>\n");
+        pdf.append("5 0 obj\n<< /Length ").append(content.length()).append(" >>\nstream\n").append(content)
+                .append("\nendstream\nendobj\n");
+        pdf.append("startxref\n99999\n%%EOF\n");
+
+        Document document = new Document();
+        document.setByteArray(pdf.toString().getBytes(StandardCharsets.ISO_8859_1), 0, pdf.length(),
+                "trailerword.pdf");
+        assertEquals(1, document.getNumberOfPages());
+        assertNotNull(document.getInfo(), "the real trailer, with its /Info, was found");
+        assertEquals("Kept", document.getInfo().getTitle());
+    }
+
+    @DisplayName("an obj keyword running on into a word is not an object (GH-732)")
+    @Test
+    public void objRunningIntoAWordIsNotAnObject() throws Exception {
+        // scanning back, "see 7 0 objection" in the later string was taken for object 7, and the real one, being
+        // earlier, was dropped as already present
+        StringBuilder pdf = new StringBuilder("%PDF-1.4\n");
+        pdf.append("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        pdf.append("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+        pdf.append("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox 7 0 R >>\nendobj\n");
+        pdf.append("7 0 obj\n[0 0 300 200]\nendobj\n");
+        pdf.append("8 0 obj\n<< /Title (see 7 0 objection) >>\nendobj\n");
+        pdf.append("trailer\n<< /Root 1 0 R /Size 9 /Info 8 0 R >>\nstartxref\n99999\n%%EOF\n");
+
+        Document document = new Document();
+        document.setByteArray(pdf.toString().getBytes(StandardCharsets.ISO_8859_1), 0, pdf.length(),
+                "objection.pdf");
+        assertEquals(300, document.getPageTree().getPage(0).getMediaBox().getWidth(), 0.01,
+                "the media box is the real object 7");
+    }
+
     @DisplayName("a truncated file whose page tree was cut off is rebuilt from its surviving pages")
     @Test
     public void truncatedPageTreeIsRecovered() throws Exception {

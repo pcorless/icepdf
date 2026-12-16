@@ -17,11 +17,11 @@ package org.icepdf.core.pobjects.structure;
 
 
 import org.icepdf.core.pobjects.structure.exceptions.CrossReferenceStateException;
-import org.icepdf.core.util.ByteBufferUtil;
 
 import java.nio.ByteBuffer;
-
-import static org.icepdf.core.util.parser.object.Parser.START_XREF_MARKER;
+import java.nio.charset.StandardCharsets;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * The trailer of a PDF file enables a conforming reader to quickly find the cross-reference table and certain special
@@ -44,9 +44,9 @@ import static org.icepdf.core.util.parser.object.Parser.START_XREF_MARKER;
  * </pre>
  */
 public class Trailer {
-    //                                                      %   %   E   O   F
-    private static final byte[] PDF_EOF_MARKER = new byte[]{37, 37, 69, 79, 70};
-    private static final byte[] PDF_EOF_MARKER_MAILFORMED = new byte[]{37, 69, 79, 70};
+    // the keyword and the offset after it; the %%EOF that should follow isn't needed, as some files end without it
+    // or with junk after it
+    private static final Pattern START_XREF = Pattern.compile("(?<![A-Za-z])startxref\\s+(\\d{1,10})(?!\\d)");
 
     private boolean usingCrossReferenceStreams;
     private boolean usingCrossReferenceHybridStream;
@@ -55,7 +55,7 @@ public class Trailer {
 
     public void parseXrefOffset(ByteBuffer byteBuffer) throws CrossReferenceStateException {
         try {
-            // go back 3k as we have two files that have a bunch of crud at the end but are otherwise OK.
+            // the last kilobyte first: startxref is in the last few lines of all but a file with junk after its end
             parseXrefOffset(byteBuffer, Math.min(byteBuffer.limit(), 1028));
         } catch (CrossReferenceStateException e) {
             int limit = byteBuffer.limit();
@@ -68,32 +68,31 @@ public class Trailer {
         }
     }
 
+    /**
+     * Reads the offset after the last startxref in the file's last {@code bufferSize} bytes: the latest revision's.
+     * Leaves the buffer's position and limit alone.
+     */
     private void parseXrefOffset(ByteBuffer byteBuffer, int bufferSize) throws CrossReferenceStateException {
-        // find xref offset.
-        byteBuffer.position(byteBuffer.limit() - bufferSize);
-        byteBuffer.limit(byteBuffer.capacity());
-        ByteBuffer footerBuffer = byteBuffer.slice();
-        byteBuffer.limit(byteBuffer.capacity());
-
-        // find end of file marker and startxref so we can parse the xref offset.
-        int offsetEnd = ByteBufferUtil.findReverseString(footerBuffer, footerBuffer.limit(), PDF_EOF_MARKER);
-        if (offsetEnd == footerBuffer.limit()) {
-            offsetEnd = ByteBufferUtil.findReverseString(footerBuffer, footerBuffer.limit(), PDF_EOF_MARKER_MAILFORMED);
+        int end = byteBuffer.limit();
+        int start = Math.max(0, end - bufferSize);
+        byte[] tail = new byte[end - start];
+        ByteBuffer view = byteBuffer.duplicate();
+        view.position(start);
+        view.get(tail);
+        Matcher matcher = START_XREF.matcher(new String(tail, StandardCharsets.ISO_8859_1));
+        String offset = null;
+        while (matcher.find()) {
+            offset = matcher.group(1);
         }
-        int offsetStart = ByteBufferUtil.findReverseString(footerBuffer, offsetEnd,
-                START_XREF_MARKER) + START_XREF_MARKER.length;
-        int length = offsetEnd - offsetStart;
-        if (length <= 0) {
+        if (offset == null) {
             throw new CrossReferenceStateException();
         }
-        // set up the xref byte offset parse
-        byte[] xrefOffsetBytes = new byte[length];
-        footerBuffer.position(offsetStart);
-        footerBuffer.get(xrefOffsetBytes);
-        String value = new String(xrefOffsetBytes).trim();
-        startXref = Integer.parseInt(value);
+        long value = Long.parseLong(offset);
+        if (value > Integer.MAX_VALUE) {
+            throw new CrossReferenceStateException();
+        }
+        startXref = (int) value;
     }
-
 
     public int getStartXref() {
         return startXref;
