@@ -22,8 +22,9 @@ evaluationDependsOn(':viewer:viewer-fx')
 def appName = 'icepdf-viewer'
 def appDescription = 'View, annotate, fill in and sign PDF documents'
 def mainClass = 'org.icepdf.fx.ri.app.ViewerApp'
-// jpackage takes only a numeric version: 8.1.0-SNAPSHOT is packaged as 8.1.0
-def appVersion = VERSION.replaceFirst(/-.*$/, '')
+// jpackage takes only a numeric version: 8.1.0-SNAPSHOT is packaged as 8.1.0. -PinstallerAppVersion
+// overrides it: CI builds a second, newer MSI with it, to upgrade the first.
+def appVersion = findProperty('installerAppVersion') ?: VERSION.replaceFirst(/-.*$/, '')
 def homepage = 'https://github.com/pcorless/icepdf'
 
 // The runtime's modules: what jdeps finds for the viewer and its jars (Bouncy Castle needs java.sql), plus

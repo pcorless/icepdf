@@ -85,6 +85,8 @@ jobs:
           path: dist
       - name: Install
         run: |
+          # the user's settings, which no package may touch
+          mkdir -p ~/.icepdf/fx && echo '# kept' > ~/.icepdf/fx/viewer.properties
           case "${{ matrix.image }}" in
             ubuntu*|debian*) apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y ./dist/deb/*.deb ;;
             fedora*) dnf install -y findutils ./dist/rpm/*.rpm ;;
@@ -114,11 +116,12 @@ jobs:
       - name: Remove
         run: |
           case "${{ matrix.kind }}" in
-            deb) apt-get remove -y icepdf-viewer ;;
+            deb) apt-get purge -y icepdf-viewer ;;
             rpm) rpm -e icepdf-viewer ;;
           esac
           test ! -e /usr/bin/icepdf-viewer
           test ! -e /opt/icepdf-viewer
+          grep -q '# kept' ~/.icepdf/fx/viewer.properties
 
   # The Snap Store package, built on core24's own release so snapcraft needs no LXD container. Installed
   # and started under Xvfb: a strict snap that's missing a library or a plug fails here, not in the store.
@@ -150,12 +153,26 @@ jobs:
           sudo snap install --dangerous packaging/build/dist/snap/*.snap
           snap connections icepdf
           # still running after 30 s, so it started: timeout's 124
-          set +e
-          xvfb-run -a timeout 30 snap run icepdf; status=$?
-          set -e
-          sudo journalctl --no-pager -k | grep -i 'apparmor="DENIED".*snap.icepdf' || true
-          test "$status" = 124
-          sudo snap remove icepdf
+          start() {
+            set +e
+            xvfb-run -a timeout 30 snap run icepdf; status=$?
+            set -e
+            sudo journalctl --no-pager -k | grep -i 'apparmor="DENIED".*snap.icepdf' || true
+            test "$status" = 124
+          }
+          start
+          # its folder is the one every revision shares
+          logs=~/snap/icepdf/common/.icepdf/fx/logs
+          ls -l "$logs"
+          test -s "$logs/viewer-0.log"
+          # a refresh: installed again, a new revision; the folder carries over, so the run before is
+          # viewer-1.log now
+          sudo snap install --dangerous packaging/build/dist/snap/*.snap
+          snap list icepdf
+          start
+          ls -l "$logs"
+          test -s "$logs/viewer-1.log"
+          sudo snap remove --purge icepdf
       - uses: actions/upload-artifact@v7
         with:
           name: installers-snap
@@ -190,6 +207,53 @@ jobs:
             packaging/build/dist/msi/*.msi
             packaging/build/dist/zip/*.zip
           if-no-files-found: error
+      # An upgrade, after the upload: a second MSI, a newer version with the same upgrade UUID
+      - name: Build a newer MSI
+        shell: bash
+        run: |
+          tmp=$(cygpath -u "$RUNNER_TEMP")
+          cp packaging/build/dist/msi/*.msi "$tmp/old.msi"
+          ./gradlew --no-daemon $GRADLE_TOOLCHAINS :packaging:windowsMsi -PinstallerAppVersion=8.1.999
+          cp packaging/build/dist/msi/*.msi "$tmp/new.msi"
+      # installs the MSI, then the newer one over it, then uninstalls: the newer must replace the older (one
+      # entry in Installed apps), and the user's settings must outlive both
+      - name: Upgrade and uninstall the MSI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $script:n = 0
+          function Msi([string]$action, [string]$msi) {
+            $script:n++
+            $log = "$env:RUNNER_TEMP\msi-$script:n.log"
+            $p = Start-Process msiexec.exe -ArgumentList "/$action", "`"$msi`"", '/qn', '/l*v', "`"$log`"" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { Get-Content $log -Tail 60; throw "msiexec /$action $msi exited $($p.ExitCode)" }
+          }
+          function Installed {
+            Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue |
+              Get-ItemProperty | Where-Object DisplayName -eq 'icepdf Viewer'
+          }
+          $app = "$env:LOCALAPPDATA\icepdf Viewer\icepdf Viewer.exe"
+          $settings = "$env:USERPROFILE\.icepdf\fx\viewer.properties"
+
+          Msi i "$env:RUNNER_TEMP\old.msi"
+          if (-not (Test-Path $app)) { Get-ChildItem $env:LOCALAPPDATA -Directory | Select-Object Name; throw "not at $app" }
+          $before = @(Installed)
+          $before | Format-List DisplayName, DisplayVersion, PSChildName
+          if ($before.Count -ne 1) { throw "$($before.Count) installs, not 1" }
+          New-Item -ItemType Directory -Force (Split-Path $settings) | Out-Null
+          Set-Content $settings '# kept'
+
+          Msi i "$env:RUNNER_TEMP\new.msi"
+          $after = @(Installed)
+          $after | Format-List DisplayName, DisplayVersion, PSChildName
+          if ($after.Count -ne 1 -or $after[0].DisplayVersion -ne '8.1.999') { throw 'the newer MSI did not replace the older' }
+          if (-not (Test-Path $app)) { throw 'the upgrade removed the app' }
+          if (-not (Test-Path $settings)) { throw 'the upgrade removed the settings' }
+
+          Msi x "$env:RUNNER_TEMP\new.msi"
+          if (@(Installed).Count -ne 0) { throw 'still in Installed apps' }
+          if (Test-Path $app) { throw 'the uninstall left the app' }
+          if (-not (Test-Path $settings)) { throw 'the uninstall removed the settings' }
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

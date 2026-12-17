@@ -62,6 +62,16 @@ jpackage can't cross-build: each OS builds its own installers.
      installed one.
    - The zip is the app image, to run without installing.
 
+## Settings across upgrades
+
+The viewer keeps its settings in files in `~/.icepdf/fx` (`%USERPROFILE%\.icepdf\fx` on Windows), and the
+core's font list in `java.util.prefs` (`~/.java`, or the registry under `HKEY_CURRENT_USER`). No package
+writes or removes them, so they outlive an upgrade and an uninstall, `apt purge` included; the snap keeps
+its own (see [The snap](#the-snap)). CI checks it: the Linux install test purges the package and finds a
+settings file still there, the snap job refreshes the snap and finds its folder carried over, and the
+Windows job installs the MSI, upgrades it with a newer one (`-PinstallerAppVersion=8.1.999`), checks there
+is one entry in Installed apps, and uninstalls it.
+
 ## CI
 
 `.github/workflows/installers.yml` builds everything on GitHub's hosted runners, which are free for a
@@ -133,8 +143,9 @@ dumped in as they are:
   files in the home folder (not its dot-folders) and under `/media` and `/mnt`, and nowhere else.
 - **Settings:** Java takes `user.home` from the passwd entry, the real home, where a strict snap can't make
   dot-folders. `JAVA_TOOL_OPTIONS` points the viewer's folder (`org.icepdf.fx.viewer.home`) and
-  `java.util.prefs` at `$SNAP_USER_DATA`, which snapd carries over on refresh. So the snap doesn't share
-  settings with a deb install.
+  `java.util.prefs` at `$SNAP_USER_COMMON` (`~/snap/icepdf/common`): one folder for every revision, so a
+  refresh doesn't copy them and `snap revert` doesn't roll them back. `snap remove` deletes them, after
+  snapd saves a snapshot. The snap doesn't share settings with a deb install.
 - **Summary, description and icon** come from the AppStream metainfo (`adopt-info`). The desktop entry is
   rewritten to run `icepdf` and to name the icon inside the snap.
 - **Version and grade:** the deb's version without `-1`. Snapshots and release candidates are `devel`, which

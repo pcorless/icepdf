@@ -33,10 +33,11 @@ apps:
     environment:
       # Java takes user.home from the passwd entry, the real home, where a strict snap can't create the
       # dot-folders the viewer keeps its settings in (~/.icepdf/fx) and java.util.prefs uses (~/.java):
-      # both go in the snap's own data folder instead, which snapd carries over on refresh.
+      # both go in the snap's common folder instead, one folder for every revision, so a refresh neither
+      # copies them nor a revert rolls them back (the settings files are read by every version alike).
       JAVA_TOOL_OPTIONS: >-
-        -Dorg.icepdf.fx.viewer.home=$SNAP_USER_DATA/.icepdf/fx
-        -Djava.util.prefs.userRoot=$SNAP_USER_DATA/.java
+        -Dorg.icepdf.fx.viewer.home=$SNAP_USER_COMMON/.icepdf/fx
+        -Djava.util.prefs.userRoot=$SNAP_USER_COMMON/.java
 
 parts:
   viewer:
