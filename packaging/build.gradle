@@ -6,6 +6,7 @@
 //   ./gradlew :packaging:linuxRpm   build/dist/rpm/icepdf-viewer-<rpm version>-1.x86_64.rpm (needs rpmbuild)
 //   ./gradlew :packaging:appImageBundle   build/dist/appimage/icepdf-viewer-<VERSION>-x86_64.AppImage
 //   ./gradlew :packaging:linuxTarGz build/dist/tar/icepdf-viewer-<VERSION>-linux-x64.tar.gz
+//   ./gradlew :packaging:linuxSnap  build/dist/snap/icepdf_<snap version>_amd64.snap (needs snapcraft)
 //   ./gradlew :packaging:windowsMsi build/dist/msi/icepdf-viewer-<VERSION>-windows-x64.msi (needs the WiX Toolset 3)
 //   ./gradlew :packaging:windowsZip build/dist/zip/icepdf-viewer-<VERSION>-windows-x64.zip
 //
@@ -489,6 +490,65 @@ tasks.register('linuxTarGz', Tar) {
     compression = Compression.GZIP
     archiveFileName = "${appName}-${VERSION}-linux-${fxPlatform.endsWith('aarch64') ? 'aarch64' : 'x64'}.tar.gz"
     destinationDirectory = layout.buildDirectory.dir('dist/tar')
+}
+
+// ---- Snap ------------------------------------------------------------------------------------------------
+// The Snap Store package: the deb's files dumped into a strict core24 snap that takes GTK and the desktop
+// plugs from the gnome extension. snapProject lays out what snapcraft builds from; linuxSnap runs it.
+def snapProjectDir = layout.buildDirectory.dir('snap')
+// a snap's version is at most 32 characters: the deb's, without the -1 (8.1.0~snapshot.202612161200)
+def snapVersion = debVersion.replaceFirst(/-1$/, '')
+// a snapshot or release candidate is devel, which the store keeps out of the stable and candidate channels
+def snapGrade = VERSION.endsWith('-SNAPSHOT') || RELEASE_TYPE?.trim() ? 'devel' : 'stable'
+
+tasks.register('snapProject', Sync) {
+    description = 'Lays out the snapcraft project the Snap package is built from'
+    dependsOn 'debRoot'
+    inputs.property('version', snapVersion)
+    inputs.property('grade', snapGrade)
+    from(debRootDir) {
+        into 'root'
+        // the snap has its own command (icepdf) and no Debian files
+        exclude 'DEBIAN/**', 'usr/bin/**', "usr/share/applications/${appId}.desktop"
+    }
+    // the menu entry runs the snap's command, with the icon from inside the snap
+    from("linux/${appId}.desktop") {
+        into 'root/usr/share/applications'
+        filter { String line ->
+            line.startsWith('Exec=') ? 'Exec=icepdf %F'
+                    : line.startsWith('TryExec=') ? null
+                    : line.startsWith('Icon=') ? "Icon=\${SNAP}/usr/share/icons/hicolor/scalable/apps/${appId}.svg"
+                    : line
+        }
+    }
+    from('snap/snapcraft.yaml') {
+        into 'snap'
+        filter { String line -> line.replace('@VERSION@', snapVersion).replace('@GRADE@', snapGrade) }
+    }
+    into snapProjectDir
+    // the runtime's legal files are read-only, which a sync over an earlier layout can't overwrite
+    doFirst { fsOps.delete { delete snapProjectDir } }
+}
+
+tasks.register('linuxSnap', Exec) {
+    group = 'distribution'
+    description = 'Builds the Snap package (needs snapcraft, and LXD unless the host is Ubuntu 24.04)'
+    onlyIf('builds only on Linux') { isLinux }
+    dependsOn 'snapProject'
+    def distDir = layout.buildDirectory.dir('dist/snap')
+    inputs.dir snapProjectDir
+    outputs.dir distDir
+    workingDir snapProjectDir
+    doFirst {
+        def snapcraft = requireOnPath('snapcraft', 'sudo snap install snapcraft --classic')
+        fsOps.delete { delete distDir }
+        distDir.get().asFile.mkdirs()
+        executable snapcraft
+        // on Ubuntu 24.04, core24's own release, it builds on the host; elsewhere in an LXD container
+        def ubuntu2404 = new File('/etc/os-release').with { it.exists() && it.text.contains('VERSION_ID="24.04"') }
+        args 'pack', '--output', new File(distDir.get().asFile, "icepdf_${snapVersion}_amd64.snap")
+        if (ubuntu2404 || System.getenv('SNAPCRAFT_DESTRUCTIVE') == '1') args '--destructive-mode'
+    }
 }
 
 // ---- Windows ---------------------------------------------------------------------------------------------

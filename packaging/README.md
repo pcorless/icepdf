@@ -10,6 +10,7 @@ The JavaFX viewer as a native application, with its own Java runtime, so users d
 | `./gradlew :packaging:linuxRpm` | `packaging/build/dist/rpm/icepdf-viewer-<rpm version>-1.x86_64.rpm` | Linux, with `rpmbuild` (Debian/Ubuntu: `sudo apt install rpm`) |
 | `./gradlew :packaging:appImageBundle` | `packaging/build/dist/appimage/icepdf-viewer-<VERSION>-x86_64.AppImage` | Linux |
 | `./gradlew :packaging:linuxTarGz` | `packaging/build/dist/tar/icepdf-viewer-<VERSION>-linux-x64.tar.gz` | Linux |
+| `./gradlew :packaging:linuxSnap` | `packaging/build/dist/snap/icepdf_<snap version>_amd64.snap` | Linux, with snapcraft (`sudo snap install snapcraft --classic`); LXD unless the host is Ubuntu 24.04 |
 | `./gradlew :packaging:windowsMsi` | `packaging/build/dist/msi/icepdf-viewer-<VERSION>-windows-x64.msi` | Windows, with the WiX Toolset 3 |
 | `./gradlew :packaging:windowsZip` | `packaging/build/dist/zip/icepdf-viewer-<VERSION>-windows-x64.zip` | Windows |
 
@@ -51,7 +52,8 @@ jpackage can't cross-build: each OS builds its own installers.
    entry, with `appstreamcli` when that is on the PATH. The runtime's licences, and where its source is, go in
    `usr/share/doc/icepdf-viewer/appimage-runtime` (from `linux/appimage/licenses`).
    **`linuxTarGz`** packs the same app image as a tarball, for systems where an AppImage can't run.
-7. **`windowsMsi` / `windowsZip`** (on Windows only):
+7. **`snapProject` / `linuxSnap`** build the Snap Store package from `snap/snapcraft.yaml`. See [The snap](#the-snap).
+8. **`windowsMsi` / `windowsZip`** (on Windows only):
    - The app image there is named `icepdf Viewer`, which the launcher, the Start menu entry and the install
      folder all take, and its icon is `windows/icepdf.ico`.
    - The MSI installs per user, without admin rights, with a Start menu entry (in an "icepdf" group), a
@@ -69,7 +71,11 @@ public repository:
 - **Install test:** installs the deb on Ubuntu 22.04 and 24.04 and Debian 12, and the rpm on Fedora and
   openSUSE Leap, in clean containers. It checks the link, menu entry and icon, that every library the
   native code needs resolves (`ldd`), and that removing the package leaves nothing behind.
-- **Windows job** (windows-2022, which has WiX 3): MSI, zip.
+- **Snap job** (ubuntu-24.04, core24's release, so snapcraft builds on the host without LXD): builds the
+  snap, installs it with `--dangerous`, starts it under Xvfb (it must still be running after 30 s) and
+  logs any AppArmor denials.
+- **Windows job** (windows-2022, which has WiX 3): MSI, zip, and the argument-handling tests, which have
+  Windows-only cases.
 - **Triggers:** a `v*` tag, a pull request touching the packaging, or a manual run.
 - **On a tag**, the `release` job attaches the installers and a `SHA256SUMS` to that tag's GitHub release,
   creating a draft release if there's none yet. Otherwise the installers are the run's artifacts.
@@ -112,6 +118,33 @@ DEBIAN/control, DEBIAN/md5sums
   ```
 - Modes are set to 755 for folders and programs and 644 for everything else, and files are owned by
   root, whatever the build's umask.
+
+## The snap
+
+The snap is named `icepdf` (the command is `icepdf`). It is a strict snap on core24, with the deb's files
+dumped in as they are:
+
+- **The gnome extension** brings GTK 3, fonts, themes and the `desktop`, `wayland`, `x11` and `opengl`
+  plugs from the `gnome-46-2404` snap. The snap stages only what neither has: `libgl1`, `libx11-6`,
+  `libxext6`, `libxxf86vm1`. Re-check when the JDK or JavaFX changes (any `NEEDED` library of the app image
+  not found in `/snap/core24/current` or `/snap/gnome-46-2404/current`).
+- **Plugs:** `home`, `removable-media`, `network` (HTTP loading) and `cups` (printing), all connected
+  automatically. JavaFX's file chooser is GTK's own dialog, not the desktop portal's, so the viewer reaches
+  files in the home folder (not its dot-folders) and under `/media` and `/mnt`, and nowhere else.
+- **Settings:** Java takes `user.home` from the passwd entry, the real home, where a strict snap can't make
+  dot-folders. `JAVA_TOOL_OPTIONS` points the viewer's folder (`org.icepdf.fx.viewer.home`) and
+  `java.util.prefs` at `$SNAP_USER_DATA`, which snapd carries over on refresh. So the snap doesn't share
+  settings with a deb install.
+- **Summary, description and icon** come from the AppStream metainfo (`adopt-info`). The desktop entry is
+  rewritten to run `icepdf` and to name the icon inside the snap.
+- **Version and grade:** the deb's version without `-1`. Snapshots and release candidates are `devel`, which
+  the store only allows in the beta and edge channels; releases are `stable`.
+
+To try a build: `sudo snap install --dangerous packaging/build/dist/snap/icepdf_*.snap`, then `icepdf`.
+
+Publishing (not automated yet): register the name once (`snapcraft register icepdf`, with an Ubuntu One
+account), then `snapcraft upload --release=edge <snap>`. For CI, export a store credential
+(`snapcraft export-login`) into the repository secret `SNAPCRAFT_STORE_CREDENTIALS`.
 
 ## Package metadata
 

@@ -120,6 +120,48 @@ jobs:
           test ! -e /usr/bin/icepdf-viewer
           test ! -e /opt/icepdf-viewer
 
+  # The Snap Store package, built on core24's own release so snapcraft needs no LXD container. Installed
+  # and started under Xvfb: a strict snap that's missing a library or a plug fails here, not in the store.
+  snap:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: |
+            11
+            17
+            21
+          cache: gradle
+      - name: Install snapcraft
+        run: sudo snap install snapcraft --classic
+      - name: Lay out the snapcraft project
+        run: ./gradlew --no-daemon $GRADLE_TOOLCHAINS :packaging:snapProject
+      - name: Build the snap
+        working-directory: packaging/build/snap
+        run: |
+          sudo snapcraft pack --destructive-mode --verbosity=brief
+          sudo chown "$(id -u):$(id -g)" ./*.snap
+          mkdir -p ../dist/snap && mv ./*.snap ../dist/snap/
+      - name: Install and start it
+        run: |
+          sudo apt-get install -y xvfb
+          sudo snap install --dangerous packaging/build/dist/snap/*.snap
+          snap connections icepdf
+          # still running after 30 s, so it started: timeout's 124
+          set +e
+          xvfb-run -a timeout 30 snap run icepdf; status=$?
+          set -e
+          sudo journalctl --no-pager -k | grep -i 'apparmor="DENIED".*snap.icepdf' || true
+          test "$status" = 124
+          sudo snap remove icepdf
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installers-snap
+          path: packaging/build/dist/snap/*.snap
+          if-no-files-found: error
+
   windows:
     # has the WiX Toolset 3 that JDK 21's jpackage builds MSIs with
     runs-on: windows-2022
@@ -150,7 +192,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [ linux, windows ]
+    needs: [ linux, snap, windows ]
     runs-on: ubuntu-latest
     permissions:
       contents: write
