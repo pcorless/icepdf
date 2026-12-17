@@ -56,6 +56,14 @@ public final class AboutAction extends AbstractViewerAction {
             home = new Label(HOME_PAGE);
         }
         VBox content = new VBox(8, text, home);
+        // the application's log file (org.icepdf.fx.ri.app.LogFile), selectable, for a bug report
+        String log = System.getProperty("org.icepdf.fx.viewer.logFile");
+        if (log != null) {
+            javafx.scene.control.TextField path = new javafx.scene.control.TextField(log);
+            path.setEditable(false);
+            path.setPrefColumnCount(Math.min(48, log.length()));
+            content.getChildren().addAll(new Label(Messages.get("about.logFile")), path);
+        }
         about.getDialogPane().setContent(content);
         // the project's cube in place of the information icon
         java.net.URL cube = AboutAction.class.getResource("/org/icepdf/fx/images/icepdf-cube-128.png");

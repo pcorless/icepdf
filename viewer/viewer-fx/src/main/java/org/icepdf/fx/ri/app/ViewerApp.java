@@ -159,6 +159,7 @@ public class ViewerApp extends Application {
         // would keep this JVM alive with no window: end it outright
         if (result instanceof SingleInstance.HandedOff) System.exit(0);
         if (result instanceof SingleInstance.Primary primary) singleInstance = primary.instance();
+        LogFile.install(ViewerPreferences.home());
         launch(args);
     }
 

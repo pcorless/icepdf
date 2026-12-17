@@ -44,6 +44,11 @@ exits. The two talk over a Unix-domain socket, `instance.sock`, in the viewer's 
 guarded by a lock on `instance.lock`. If the running viewer doesn't answer within a few seconds, the
 launch starts a viewer of its own. `-Dorg.icepdf.fx.viewer.singleInstance=false` turns this off.
 
+The application logs to `~/.icepdf/fx/logs/viewer-0.log`, a new file each run, with the two runs
+before kept as `viewer-1.log` and `viewer-2.log`; About shows the path. `-Dorg.icepdf.fx.viewer.logLevel=FINE`
+logs more. A JVM given its own `java.util.logging.config.file` keeps that instead. The first run's
+log is mostly FontBox warnings from the system font scan, which is cached after that.
+
 Ctrl+Shift+I (⌘⌥I on macOS) opens the render devtools window: the shared render pool's threads and
 queue, each view's cache and jobs, and the heap, live. `-Dorg.icepdf.fx.devtools=true` (`-Pdevtools`
 on `run`) opens it at start.
