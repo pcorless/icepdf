@@ -12,6 +12,7 @@ on:
       - 'packaging/**'
       - '.github/workflows/installers.yml'
       - 'viewer/viewer-fx/build.gradle'
+      - 'viewer/viewer-fx/src/main/java/org/icepdf/fx/ri/app/ViewerApp.java'
       - 'gradle.properties'
   workflow_dispatch:
 
@@ -94,11 +95,22 @@ jobs:
           test "$(readlink -f /usr/bin/icepdf-viewer)" = /opt/icepdf-viewer/bin/icepdf-viewer
           test -f /usr/share/applications/io.github.pcorless.icepdf.desktop
           test -f /usr/share/icons/hicolor/scalable/apps/io.github.pcorless.icepdf.svg
+          test -f /usr/share/metainfo/io.github.pcorless.icepdf.metainfo.xml
           # the runtime's own libraries are found from its folders; everything else must come from the system
           export LD_LIBRARY_PATH=/opt/icepdf-viewer/lib/runtime/lib:/opt/icepdf-viewer/lib/runtime/lib/server
           missing=$(find /opt/icepdf-viewer -name '*.so' -exec ldd {} + 2>/dev/null | grep 'not found' | sort -u || true)
           if [ -n "$missing" ]; then echo "Missing libraries:"; echo "$missing"; exit 1; fi
           /opt/icepdf-viewer/lib/runtime/bin/java -version
+      # Fedora has the newest appstreamcli: the metainfo as installed, against the installed desktop entry
+      - name: Validate AppStream metainfo
+        if: startsWith(matrix.image, 'fedora')
+        run: |
+          dnf install -y appstream
+          # only ours: a tree of the installed metainfo and desktop entry
+          mkdir -p /tmp/tree/usr/share/metainfo /tmp/tree/usr/share/applications
+          cp /usr/share/metainfo/io.github.pcorless.icepdf.metainfo.xml /tmp/tree/usr/share/metainfo/
+          cp /usr/share/applications/io.github.pcorless.icepdf.desktop /tmp/tree/usr/share/applications/
+          appstreamcli validate-tree --no-net --explain /tmp/tree
       - name: Remove
         run: |
           case "${{ matrix.kind }}" in
@@ -124,6 +136,10 @@ jobs:
       - name: Build the MSI and zip
         shell: bash
         run: ./gradlew --no-daemon $GRADLE_TOOLCHAINS :packaging:windowsMsi :packaging:windowsZip
+      # how the launcher's arguments (Windows paths, file: URIs) become files, on the OS where they differ
+      - name: Test argument handling
+        shell: bash
+        run: ./gradlew --no-daemon $GRADLE_TOOLCHAINS :viewer:viewer-fx:test --tests '*ViewerAppTest'
       - uses: actions/upload-artifact@v7
         with:
           name: installers-windows

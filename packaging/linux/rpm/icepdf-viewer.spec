@@ -37,4 +37,5 @@ install -D -m 0644 @LICENSE@ %{buildroot}/usr/share/licenses/%{name}/LICENSE
 /opt/%{name}
 /usr/bin/%{name}
 /usr/share/applications/@APP_ID@.desktop
+/usr/share/metainfo/@APP_ID@.metainfo.xml
 /usr/share/icons/hicolor/*/apps/@APP_ID@.*

@@ -249,6 +249,10 @@ tasks.register('debRoot', Sync) {
     from("linux/${appId}.desktop") {
         into 'usr/share/applications'
     }
+    // what software centres show for the package
+    from("linux/${appId}.metainfo.xml") {
+        into 'usr/share/metainfo'
+    }
     iconSizes.each { size ->
         from(new File(iconDir, "icepdf-app-icon-${size}x${size}.png")) {
             into "usr/share/icons/hicolor/${size}x${size}/apps"
@@ -412,6 +416,16 @@ tasks.register('appDir', Sync) {
     }
     from('linux/appimage/AppRun')
     from("linux/${appId}.desktop")
+    // and where installed desktop entries are, which the metainfo's validation looks for
+    from("linux/${appId}.desktop") {
+        into 'usr/share/applications'
+    }
+    // appimagetool checks it against the desktop entry, and AppImage catalogues read it. appimagetool 1.9.1
+    // only looks for the older name, .appdata.xml, which AppStream still reads
+    from("linux/${appId}.metainfo.xml") {
+        into 'usr/share/metainfo'
+        rename { "${appId}.appdata.xml" }
+    }
     // appimagetool takes the icon the desktop entry names from the AppDir's top, and makes .DirIcon of it
     from(new File(iconDir, 'icepdf-app-icon-256x256.png')) {
         rename { "${appId}.png" }
@@ -451,8 +465,7 @@ tasks.register('appImageBundle', Exec) {
         // appimagetool is an AppImage itself: extracting it runs it where FUSE isn't available, as in CI
         environment 'APPIMAGE_EXTRACT_AND_RUN', '1'
         environment 'ARCH', appImageArch
-        args '--no-appstream',
-                '--runtime-file', new File(downloads, "appimage-runtime-${appImageRuntimeVersion}-${appImageArch}"),
+        args '--runtime-file', new File(downloads, "appimage-runtime-${appImageRuntimeVersion}-${appImageArch}"),
                 appDirDir.get().asFile,
                 new File(distDir.get().asFile, "${appName}-${VERSION}-${appImageArch}.AppImage")
     }

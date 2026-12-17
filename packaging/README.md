@@ -47,8 +47,8 @@ jpackage can't cross-build: each OS builds its own installers.
 6. **`appDir` / `appImageBundle`** put the app image in an AppDir, with `linux/appimage/AppRun`, the desktop
    entry and the icons, and pack it with appimagetool. appimagetool and the AppImage runtime are downloaded
    at pinned versions and checked against pinned SHA-256s. appimagetool is itself an AppImage, run with
-   `APPIMAGE_EXTRACT_AND_RUN=1` so it needs no FUSE. The AppImage has no AppStream metainfo yet
-   (`--no-appstream`); that comes in phase 3. The runtime's licences, and where its source is, go in
+   `APPIMAGE_EXTRACT_AND_RUN=1` so it needs no FUSE. It checks the AppStream metainfo against the desktop
+   entry, with `appstreamcli` when that is on the PATH. The runtime's licences, and where its source is, go in
    `usr/share/doc/icepdf-viewer/appimage-runtime` (from `linux/appimage/licenses`).
    **`linuxTarGz`** packs the same app image as a tarball, for systems where an AppImage can't run.
 7. **`windowsMsi` / `windowsZip`** (on Windows only):
@@ -90,6 +90,7 @@ public repository:
 /usr/bin/icepdf-viewer -> /opt/icepdf-viewer/bin/icepdf-viewer
 /usr/share/applications/io.github.pcorless.icepdf.desktop
 /usr/share/icons/hicolor/{16..256}/apps/io.github.pcorless.icepdf.png, scalable/.../io.github.pcorless.icepdf.svg
+/usr/share/metainfo/io.github.pcorless.icepdf.metainfo.xml
 /usr/share/doc/icepdf-viewer/copyright
 DEBIAN/control, DEBIAN/md5sums
 ```
@@ -97,6 +98,10 @@ DEBIAN/control, DEBIAN/md5sums
 - `linux/io.github.pcorless.icepdf.desktop` is the menu entry. Its name is the app ID that AppStream,
   Flathub and Snap use. It passes the files to open (`%F`), lists `application/pdf` for "Open With",
   and its `StartupWMClass` matches the viewer's window class, so the dock groups the window with its icon.
+- `linux/io.github.pcorless.icepdf.metainfo.xml` is the AppStream metainfo: the name, description,
+  screenshots (from the site, `docs/assets/img`) and releases that GNOME Software, KDE Discover, the Snap
+  Store and Flathub show. The deb, rpm and AppImage install it to `/usr/share/metainfo`. On release day add
+  a `<release>`, then check it: `appstreamcli validate packaging/linux/io.github.pcorless.icepdf.metainfo.xml`.
 - `linux/deb/control`: `Installed-Size` is counted when the files are laid out. `Depends` lists the
   libraries the runtime's native code links directly, each with its pre-t64 name as an alternative
   (`libgtk-3-0t64 | libgtk-3-0`), so one package installs on Ubuntu 22.04 and 24.04 and on Debian 12.
