@@ -31,8 +31,8 @@ class ViewerAppTest {
     @DisplayName("an argument is a path or a file: URI; another URL or a blank is no file")
     @Test
     void argumentPaths() {
-        assertEquals(Path.of("/tmp/a b.pdf"), ViewerApp.argumentPath("file:///tmp/a%20b.pdf"));
-        assertEquals(Path.of("/tmp/x.pdf"), ViewerApp.argumentPath("/tmp/x.pdf"));
+        assertEquals(abs("/tmp/a b.pdf"), ViewerApp.argumentPath("file:///tmp/a%20b.pdf"));
+        assertEquals(abs("/tmp/x.pdf"), ViewerApp.argumentPath("/tmp/x.pdf"));
         assertNull(ViewerApp.argumentPath("https://example.com/x.pdf"));
         assertNull(ViewerApp.argumentPath("file://host:bad/%%"));
         assertNull(ViewerApp.argumentPath(" "));
@@ -42,22 +42,22 @@ class ViewerAppTest {
     @DisplayName("a relative path is made absolute against the folder the viewer started in")
     @Test
     void relativeArgument() {
-        assertEquals(Path.of("rel.pdf").toAbsolutePath(), ViewerApp.argumentPath("rel.pdf"));
-        assertEquals(Path.of("rel.pdf").toAbsolutePath(), ViewerApp.argumentPath("./a/../rel.pdf"));
+        assertEquals(abs("rel.pdf"), ViewerApp.argumentPath("rel.pdf"));
+        assertEquals(abs("rel.pdf"), ViewerApp.argumentPath("./a/../rel.pdf"));
     }
 
     @DisplayName("a file: URI may name localhost, carry a fragment or query, or not be escaped")
     @Test
     void fileUriForms() {
-        assertEquals(Path.of("/tmp/x.pdf"), ViewerApp.argumentPath("file://localhost/tmp/x.pdf"));
-        assertEquals(Path.of("/tmp/x.pdf"), ViewerApp.argumentPath("FILE:///tmp/x.pdf"));
-        assertEquals(Path.of("/tmp/x.pdf"), ViewerApp.argumentPath("file:/tmp/x.pdf"));
-        assertEquals(Path.of("/tmp/x.pdf"), ViewerApp.argumentPath("file:///tmp/x.pdf#page=3"));
-        assertEquals(Path.of("/tmp/x.pdf"), ViewerApp.argumentPath("file:///tmp/x.pdf?a=b"));
-        assertEquals(Path.of("/tmp/a b.pdf"), ViewerApp.argumentPath("file:///tmp/a b.pdf"));
-        assertEquals(Path.of("/tmp/100% sure.pdf"), ViewerApp.argumentPath("file:///tmp/100% sure.pdf"));
-        assertEquals(Path.of("/tmp/a b.pdf"), ViewerApp.argumentPath("file://localhost/tmp/a b.pdf"));
-        assertEquals(Path.of("/tmp/\u00e9t\u00e9.pdf"), ViewerApp.argumentPath("file:///tmp/%C3%A9t%C3%A9.pdf"));
+        assertEquals(abs("/tmp/x.pdf"), ViewerApp.argumentPath("file://localhost/tmp/x.pdf"));
+        assertEquals(abs("/tmp/x.pdf"), ViewerApp.argumentPath("FILE:///tmp/x.pdf"));
+        assertEquals(abs("/tmp/x.pdf"), ViewerApp.argumentPath("file:/tmp/x.pdf"));
+        assertEquals(abs("/tmp/x.pdf"), ViewerApp.argumentPath("file:///tmp/x.pdf#page=3"));
+        assertEquals(abs("/tmp/x.pdf"), ViewerApp.argumentPath("file:///tmp/x.pdf?a=b"));
+        assertEquals(abs("/tmp/a b.pdf"), ViewerApp.argumentPath("file:///tmp/a b.pdf"));
+        assertEquals(abs("/tmp/100% sure.pdf"), ViewerApp.argumentPath("file:///tmp/100% sure.pdf"));
+        assertEquals(abs("/tmp/a b.pdf"), ViewerApp.argumentPath("file://localhost/tmp/a b.pdf"));
+        assertEquals(abs("/tmp/\u00e9t\u00e9.pdf"), ViewerApp.argumentPath("file:///tmp/%C3%A9t%C3%A9.pdf"));
     }
 
     @DisplayName("a file: URI naming another host, or no path, is no local file (on Windows a host is a share)")
@@ -94,5 +94,10 @@ class ViewerAppTest {
         assertNull(ViewerApp.linkScheme("other.pdf"));
         assertNull(ViewerApp.linkScheme("../docs/page.html"));
         assertNull(ViewerApp.linkScheme(null));
+    }
+
+    /** The path as argumentPath gives it: absolute, so on Windows /tmp/x.pdf is on the current drive. */
+    private static Path abs(String path) {
+        return Path.of(path).toAbsolutePath().normalize();
     }
 }

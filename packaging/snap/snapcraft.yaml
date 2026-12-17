@@ -49,3 +49,10 @@ parts:
       - libx11-6
       - libxext6
       - libxxf86vm1
+
+# The runtime's JNI libraries are loaded by Java itself (System.loadLibrary), which the library linter
+# can't see: it reports every one as unused.
+lint:
+  ignore:
+    - library:
+        - opt/icepdf-viewer/**
