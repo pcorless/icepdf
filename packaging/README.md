@@ -79,7 +79,7 @@ public repository:
 
 - **Linux job** (ubuntu-22.04): deb, rpm, AppImage, tarball, and the deb's and rpm's metadata in the log.
 - **Install test:** installs the deb on Ubuntu 22.04 and 24.04 and Debian 12, and the rpm on Fedora and
-  openSUSE Leap, in clean containers. It checks the link, menu entry and icon, that every library the
+  openSUSE Leap 16.0, in clean containers. It checks the link, menu entry and icon, that every library the
   native code needs resolves (`ldd`), and that removing the package leaves nothing behind.
 - **Snap job** (ubuntu-24.04, core24's release, so snapcraft builds on the host without LXD): builds the
   snap, installs it with `--dangerous`, starts it under Xvfb (it must still be running after 30 s) and

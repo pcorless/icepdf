@@ -79,7 +79,7 @@ jobs:
             kind: deb
           - image: fedora:latest
             kind: rpm
-          - image: opensuse/leap:15.6
+          - image: opensuse/leap:16.0
             kind: rpm
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
