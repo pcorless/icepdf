@@ -7,12 +7,31 @@ version: '@VERSION@'
 grade: @GRADE@
 confinement: strict
 license: Apache-2.0
-title: icepdf Viewer
-contact: https://github.com/pcorless/icepdf/issues
+title: icepdf
+# the store listing: the summary and description here win over the metainfo's, which Flathub and the
+# other software centres show (they leave out the Excisa paragraph)
+summary: View, annotate, fill in and sign PDF documents
+description: |
+  icepdf is an open-source Java PDF engine for viewing, printing, searching,
+  annotating and extracting content from PDF documents. This snap is the
+  icepdf viewer, with its own Java runtime: no Java installation is needed.
+
+  - View, search and print, with thumbnails, bookmarks and tabs
+  - Highlight, comment, draw and stamp; review comments on a board
+  - Fill in forms, sign documents and check signatures
+  - Search for text and redact it for good
+  - Light, dark and high-contrast themes, in a dozen languages
+
+  Maintained for over 20 years. Documentation, downloads and the embeddable
+  Java library: https://pcorless.github.io/icepdf/
+
+  Need secure PDF redaction for financial or medical documents? See Excisa,
+  built on icepdf: https://excisa.com
+contact: snaps@excisa.com
 issues: https://github.com/pcorless/icepdf/issues
 source-code: https://github.com/pcorless/icepdf
 website: https://pcorless.github.io/icepdf/
-# the summary, description and icon come from the AppStream metainfo
+# the icon comes from the AppStream metainfo
 adopt-info: viewer
 platforms:
   amd64:

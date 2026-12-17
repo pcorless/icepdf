@@ -146,7 +146,8 @@ dumped in as they are:
   `java.util.prefs` at `$SNAP_USER_COMMON` (`~/snap/icepdf/common`): one folder for every revision, so a
   refresh doesn't copy them and `snap revert` doesn't roll them back. `snap remove` deletes them, after
   snapd saves a snapshot. The snap doesn't share settings with a deb install.
-- **Summary, description and icon** come from the AppStream metainfo (`adopt-info`). The desktop entry is
+- **Store listing:** the title, summary and description are in `snapcraft.yaml`, which wins over the
+  metainfo, so the Snap Store's text can differ from Flathub's. The icon comes from the metainfo (`adopt-info`). The desktop entry is
   rewritten to run `icepdf` and to name the icon inside the snap.
 - **Version and grade:** the deb's version without `-1`. Snapshots and release candidates are `devel`, which
   the store only allows in the beta and edge channels; releases are `stable`.
