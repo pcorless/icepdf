@@ -22,6 +22,7 @@ import org.junit.jupiter.api.condition.OS;
 
 import java.io.File;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -81,6 +82,14 @@ class ViewerAppTest {
         assertEquals(Path.of("C:\\Users\\me\\a b.pdf"), ViewerApp.argumentPath("file:///C:/Users/me/a b.pdf"));
         assertEquals(Path.of("\\\\server\\share\\x.pdf"), ViewerApp.argumentPath("\\\\server\\share\\x.pdf"));
         assertEquals(Path.of("\\\\server\\share\\x.pdf"), ViewerApp.argumentPath("file://server/share/x.pdf"));
+    }
+
+    @DisplayName("handed-off arguments: files absolute, what names no file as it is, JavaFX named parameters left out")
+    @Test
+    void handOffArguments() {
+        assertEquals(List.of(abs("rel.pdf").toString(), abs("/tmp/a b.pdf").toString(), "https://example.com/x.pdf"),
+                ViewerApp.handOffArguments(new String[]{"rel.pdf", "file:///tmp/a%20b.pdf", "--theme=dark",
+                        "https://example.com/x.pdf"}));
     }
 
     @DisplayName("a link's scheme, lower case, even when the link isn't escaped; none for a relative link")

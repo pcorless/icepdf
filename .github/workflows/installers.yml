@@ -12,7 +12,7 @@ on:
       - 'packaging/**'
       - '.github/workflows/installers.yml'
       - 'viewer/viewer-fx/build.gradle'
-      - 'viewer/viewer-fx/src/main/java/org/icepdf/fx/ri/app/ViewerApp.java'
+      - 'viewer/viewer-fx/src/main/java/org/icepdf/fx/ri/app/**'
       - 'gradle.properties'
   workflow_dispatch:
 
@@ -178,10 +178,11 @@ jobs:
       - name: Build the MSI and zip
         shell: bash
         run: ./gradlew --no-daemon $GRADLE_TOOLCHAINS :packaging:windowsMsi :packaging:windowsZip
-      # how the launcher's arguments (Windows paths, file: URIs) become files, on the OS where they differ
-      - name: Test argument handling
+      # how the launcher's arguments (Windows paths, file: URIs) become files, and the single-instance
+      # handoff over a Unix-domain socket, on the OS where they differ
+      - name: Test argument handling and the single-instance handoff
         shell: bash
-        run: ./gradlew --no-daemon $GRADLE_TOOLCHAINS :viewer:viewer-fx:test --tests '*ViewerAppTest'
+        run: ./gradlew --no-daemon $GRADLE_TOOLCHAINS :viewer:viewer-fx:test --tests '*ViewerAppTest' --tests '*SingleInstanceTest'
       - uses: actions/upload-artifact@v7
         with:
           name: installers-windows
