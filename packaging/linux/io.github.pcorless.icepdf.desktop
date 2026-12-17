@@ -11,5 +11,5 @@ Terminal=false
 Categories=Office;Viewer;
 MimeType=application/pdf;
 Keywords=PDF;Viewer;Document;Annotate;
-StartupNotify=true
+StartupNotify=false
 StartupWMClass=org.icepdf.fx.ri.app.ViewerApp
