@@ -86,6 +86,12 @@ public repository:
   logs any AppArmor denials.
 - **Windows job** (windows-2022, which has WiX 3): MSI, zip, and the argument-handling tests, which have
   Windows-only cases.
+- **Snap publish job:** uploads the snap to the Snap Store with the `SNAPCRAFT_STORE_CREDENTIALS` secret.
+  A release tag goes to `candidate`, to promote to `stable` by hand once tried (`snapcraft promote`, or the
+  dashboard's Releases page); a release candidate's tag (grade `devel`) to `beta`; a manual run with the
+  *snap-edge* box ticked to `edge`. Never from a pull request. The secret comes from
+  `snapcraft export-login --snaps=icepdf --acls package_access,package_push,package_update,package_release -`,
+  and expires: renew it when the job fails to log in.
 - **Triggers:** a `v*` tag, a pull request touching the packaging, or a manual run.
 - **On a tag**, the `release` job attaches the installers and a `SHA256SUMS` to that tag's GitHub release,
   creating a draft release if there's none yet. Otherwise the installers are the run's artifacts.

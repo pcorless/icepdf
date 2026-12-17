@@ -15,6 +15,11 @@ on:
       - 'viewer/viewer-fx/src/main/java/org/icepdf/fx/ri/app/**'
       - 'gradle.properties'
   workflow_dispatch:
+    inputs:
+      snap-edge:
+        description: 'Publish the snap to the edge channel'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -127,6 +132,8 @@ jobs:
   # and started under Xvfb: a strict snap that's missing a library or a plug fails here, not in the store.
   snap:
     runs-on: ubuntu-24.04
+    outputs:
+      grade: ${{ steps.grade.outputs.grade }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -141,6 +148,12 @@ jobs:
         run: sudo snap install snapcraft --classic
       - name: Lay out the snapcraft project
         run: ./gradlew --no-daemon $GRADLE_TOOLCHAINS :packaging:snapProject
+      # devel (a snapshot or release candidate) or stable (a release): which channels it may go to
+      - name: Grade
+        id: grade
+        run: |
+          grade=$(sed -n 's/^grade: *//p' packaging/build/snap/snap/snapcraft.yaml)
+          echo "grade=$grade" | tee -a "$GITHUB_OUTPUT"
       - name: Build the snap
         working-directory: packaging/build/snap
         run: |
@@ -254,6 +267,40 @@ jobs:
           if (@(Installed).Count -ne 0) { throw 'still in Installed apps' }
           if (Test-Path $app) { throw 'the uninstall left the app' }
           if (-not (Test-Path $settings)) { throw 'the uninstall removed the settings' }
+
+  # The snap to the Snap Store. A release tag goes to candidate, to be promoted to stable by hand
+  # (snapcraft promote, or the dashboard's Releases page) once it's been tried; a release candidate's tag
+  # (grade devel, which the store keeps out of candidate and stable) to beta; a manual run with snap-edge
+  # to edge. Never from a pull request.
+  snap-publish:
+    needs: snap
+    if: >-
+      github.event_name != 'pull_request' &&
+      (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.snap-edge))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: installers-snap
+          path: dist
+      - name: Channel
+        id: channel
+        env:
+          GRADE: ${{ needs.snap.outputs.grade }}
+        run: |
+          if [ "${{ startsWith(github.ref, 'refs/tags/v') }}" != true ]; then channel=edge
+          elif [ "$GRADE" = stable ]; then channel=candidate
+          else channel=beta; fi
+          snap=$(ls dist/*.snap)
+          echo "Publishing $snap to $channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "snap=$snap" >> "$GITHUB_OUTPUT"
+      - uses: snapcore/action-publish@v1
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+        with:
+          snap: ${{ steps.channel.outputs.snap }}
+          release: ${{ steps.channel.outputs.channel }}
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
