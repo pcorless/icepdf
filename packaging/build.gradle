@@ -64,9 +64,17 @@ def fxPlatform = (isWindows ? 'windows' : isMac ? 'osx' : 'linux') + '-' +
         (System.getProperty('os.arch') in ['aarch64', 'arm64'] ? 'aarch64' : 'x64')
 
 // The packaging JDK, for its jlink, jpackage and jmods. The viewer itself stays compiled for Java 17.
-def packagingJdk = javaToolchains.launcherFor {
-    languageVersion = JavaLanguageVersion.of(21)
-}.map { it.metadata.installationPath.asFile }
+// With -PsingleJdk it's the JDK running Gradle.
+def packagingJdk = rootProject.singleJdk
+        ? providers.provider {
+            if (!JavaVersion.current().isCompatibleWith(JavaVersion.VERSION_21)) {
+                throw new GradleException("-PsingleJdk packages with the JDK running Gradle, ${JavaVersion.current()}; it must be 21 or newer")
+            }
+            new File(System.getProperty('java.home'))
+        }
+        : javaToolchains.launcherFor {
+            languageVersion = JavaLanguageVersion.of(21)
+        }.map { it.metadata.installationPath.asFile }
 def jdkTool = { String name -> new File(packagingJdk.get(), "bin/${name}${isWindows ? '.exe' : ''}").path }
 
 // On Windows the launcher, Start menu entry and install folder are all named for it, so they read as the
@@ -113,21 +121,31 @@ def appIcon = isWindows ? file('windows/icepdf.ico')
 def licenseFile = rootProject.file('licenses/ApacheLICENSE-2.0.txt')
 def legalDir = layout.buildDirectory.dir('legal/legal')
 
+// -PjavafxJmodsZip=<file>: that zip instead of the download, for builds without network; it's checked
+// against the same pinned SHA-256
 tasks.register('javafxJmods') {
     group = 'distribution'
     description = "Downloads Gluon's JavaFX ${JAVAFX_VERSION} jmods for ${fxPlatform} and checks them against the pinned checksum"
     def version = JAVAFX_VERSION
     def expected = javafxJmodSha256[version]?.get(fxPlatform)
     def name = "openjfx-${version}_${fxPlatform}_bin-jmods.zip"
-    def zip = layout.buildDirectory.file("downloads/${name}")
+    def localZip = providers.gradleProperty('javafxJmodsZip').map { file(it) }
+    def zip = localZip.orElse(layout.buildDirectory.file("downloads/${name}").map { it.asFile })
     inputs.property('sha256', expected ?: 'none')
     outputs.dir jmodsDir
     doLast {
         if (!expected) {
             throw new GradleException("No pinned checksum for the JavaFX ${version} jmods on ${fxPlatform}: add it to packaging/build.gradle")
         }
-        def zipFile = zip.get().asFile
-        download("https://download2.gluonhq.com/openjfx/${version}/${name}", zipFile, expected)
+        def zipFile = zip.get()
+        if (localZip.isPresent()) {
+            def actual = sha256(zipFile)
+            if (actual != expected) {
+                throw new GradleException("${zipFile}: SHA-256 is ${actual}, expected ${expected} (the JavaFX ${version} jmods for ${fxPlatform})")
+            }
+        } else {
+            download("https://download2.gluonhq.com/openjfx/${version}/${name}", zipFile, expected)
+        }
         fsOps.sync {
             from(archiveOps.zipTree(zipFile)) {
                 include '**/*.jmod'
@@ -320,6 +338,53 @@ tasks.register('debRoot', Sync) {
         def control = root.resolve('DEBIAN/control').toFile()
         control.text = control.text.replace('@INSTALLED_SIZE@', String.valueOf(kib))
         root.resolve('DEBIAN/md5sums').toFile().text = sums.toString()
+    }
+}
+
+// The installed files under a prefix, as a source build installs them: Flathub's (prefix /app), a distro's
+// package or a user's own (~/.local). The app image goes to lib/icepdf-viewer, with bin/icepdf-viewer a
+// relative link to its launcher; the desktop entry, metainfo and icons go under share, as the deb's do.
+//   ./gradlew :packaging:linuxInstall -PinstallPrefix=/app
+tasks.register('linuxInstall', Copy) {
+    group = 'distribution'
+    description = 'Installs the viewer under -PinstallPrefix (bin, lib, share), as a source build does; by default into build/install-root'
+    dependsOn 'appImage'
+    def prefix = providers.gradleProperty('installPrefix')
+    from(appImageDir.map { it.dir(appName) }) {
+        into "lib/${appName}"
+    }
+    from("linux/${appId}.desktop") {
+        into 'share/applications'
+    }
+    from("linux/${appId}.metainfo.xml") {
+        into 'share/metainfo'
+    }
+    iconSizes.each { size ->
+        from(new File(iconDir, "icepdf-app-icon-${size}x${size}.png")) {
+            into "share/icons/hicolor/${size}x${size}/apps"
+            rename { "${appId}.png" }
+        }
+    }
+    from('linux/icepdf.svg') {
+        into 'share/icons/hicolor/scalable/apps'
+        rename { "${appId}.svg" }
+    }
+    from(licenseFile) {
+        into "share/licenses/${appName}"
+        rename { 'LICENSE' }
+    }
+    // an absolute folder; the prefix may hold other things (Flatpak's /app does), which are left alone
+    into prefix.map { file(it) }.orElse(layout.buildDirectory.dir('install-root').map { it.asFile })
+    dirPermissions { unix('rwxr-xr-x') }
+    doFirst {
+        // an install over an earlier one: the runtime's legal files are read-only
+        fsOps.delete { delete new File(destinationDir, "lib/${appName}") }
+    }
+    doLast {
+        def link = new File(destinationDir, "bin/${appName}").toPath()
+        java.nio.file.Files.createDirectories(link.parent)
+        java.nio.file.Files.deleteIfExists(link)
+        java.nio.file.Files.createSymbolicLink(link, java.nio.file.Paths.get("../lib/${appName}/bin/${appName}"))
     }
 }
 

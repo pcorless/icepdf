@@ -72,6 +72,45 @@ settings file still there, the snap job refreshes the snap and finds its folder 
 Windows job installs the MSI, upgrades it with a newer one (`-PinstallerAppVersion=8.1.999`), checks there
 is one entry in Installed apps, and uninstalls it.
 
+## Source builds without network
+
+Builders that compile from source with no network access (Flathub, distributions) can build and install
+the viewer with three switches, all off by default:
+
+- **`-PofflineRepo=<folder>`**: every plugin and dependency comes from that Maven-layout folder, and the
+  projects' own repositories are ignored (`settings.gradle`). Run with `--offline` too.
+- **`-PsingleJdk`**: one JDK, the one running Gradle, instead of a toolchain each for Java 11, 17 and 21.
+  Each module is compiled for its own version with `--release`. The JDK must be 21 or newer and have its
+  `jmods` folder, which jlink needs.
+- **`-PjavafxJmodsZip=<file>`**: Gluon's JavaFX jmods zip for the platform
+  (`openjfx-<JAVAFX_VERSION>_linux-x64_bin-jmods.zip`), instead of downloading it. It's checked against
+  the SHA-256 pinned in `build.gradle`.
+
+**`:packaging:linuxInstall -PinstallPrefix=<prefix>`** then installs it, as `make install` would:
+
+```
+<prefix>/bin/icepdf-viewer                 a relative link to the launcher
+<prefix>/lib/icepdf-viewer/                the app image: launcher, app jars, jlinked runtime
+<prefix>/share/applications/io.github.pcorless.icepdf.desktop
+<prefix>/share/metainfo/io.github.pcorless.icepdf.metainfo.xml
+<prefix>/share/icons/hicolor/*/apps/io.github.pcorless.icepdf.{png,svg}
+<prefix>/share/licenses/icepdf-viewer/LICENSE
+```
+
+Without `-PinstallPrefix` it installs into `packaging/build/install-root`. Other files already in the
+prefix are left alone. For example, with the Gradle 9.4 distribution on the `PATH` and a JDK 21 as
+`JAVA_HOME`:
+
+```
+gradle --offline -PofflineRepo=$PWD/maven -PsingleJdk \
+    -PjavafxJmodsZip=$PWD/openjfx-22.0.2_linux-x64_bin-jmods.zip \
+    :packaging:linuxInstall -PinstallPrefix=/app
+```
+
+The offline folder needs only what that task resolves: the build's plugins and the viewer's runtime
+dependencies, not the tests', examples' or QA tools'. The quickest way to list them is a build with
+network from an empty Gradle user home: what lands in its `caches/modules-2` is the list.
+
 ## CI
 
 `.github/workflows/installers.yml` builds everything on GitHub's hosted runners, which are free for a

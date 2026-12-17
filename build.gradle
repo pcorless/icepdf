@@ -1,6 +1,18 @@
 apply plugin: 'distribution'
 apply plugin: 'project-report'
 
+// -PsingleJdk: build with the JDK running Gradle, compiling each module for its Java version with --release
+// instead of a toolchain per version (11, 17 and 21), for source builds that have one JDK, such as
+// Flathub's. That JDK must be 21 or newer, with jmods, for the packaging.
+ext.singleJdk = providers.gradleProperty('singleJdk').isPresent()
+ext.javaTarget = { Project p, int version ->
+    if (singleJdk) {
+        p.tasks.withType(JavaCompile).configureEach { options.release = version }
+    } else {
+        p.java.toolchain.languageVersion = JavaLanguageVersion.of(version)
+    }
+}
+
 allprojects {
     apply plugin: 'java'
     // Test coverage.  Run e.g.
@@ -19,11 +31,7 @@ allprojects {
         }
     }
 
-    java {
-        toolchain {
-            languageVersion = JavaLanguageVersion.of(11)
-        }
-    }
+    rootProject.javaTarget(project, 11)
 
     tasks.withType(Javadoc) {
         options.addStringOption('Xdoclint:none', '-quiet')
