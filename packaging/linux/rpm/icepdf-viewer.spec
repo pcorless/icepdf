@@ -19,8 +19,8 @@ URL:       @HOMEPAGE@
 Packager:  icepdf <@MAINTAINER@>
 
 %description
-icepdf Viewer is a desktop PDF viewer built on the icepdf rendering
-library. It views, searches and prints PDF documents, adds and edits
+icepdf is a desktop PDF viewer built on the icepdf rendering library.
+It views, searches and prints PDF documents, adds and edits
 annotations, fills in forms, and signs documents and checks their
 signatures.
 

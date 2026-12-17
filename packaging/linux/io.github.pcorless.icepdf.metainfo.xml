@@ -8,7 +8,7 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>Apache-2.0</project_license>
 
-  <name>icepdf Viewer</name>
+  <name>icepdf</name>
   <summary>View, annotate, fill in and sign PDF documents</summary>
   <developer id="io.github.pcorless">
     <name>icepdf</name>
@@ -16,8 +16,8 @@
 
   <description>
     <p>
-      icepdf Viewer is a desktop PDF viewer built on the icepdf rendering library, an open-source PDF
-      engine written in Java.
+      icepdf is a desktop PDF viewer built on the icepdf rendering library, an open-source PDF engine
+      written in Java.
     </p>
     <ul>
       <li>View, search and print PDF documents, with thumbnails, bookmarks and tabs</li>

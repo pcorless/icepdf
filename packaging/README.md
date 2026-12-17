@@ -54,7 +54,7 @@ jpackage can't cross-build: each OS builds its own installers.
    **`linuxTarGz`** packs the same app image as a tarball, for systems where an AppImage can't run.
 7. **`snapProject` / `linuxSnap`** build the Snap Store package from `snap/snapcraft.yaml`. See [The snap](#the-snap).
 8. **`windowsMsi` / `windowsZip`** (on Windows only):
-   - The app image there is named `icepdf Viewer`, which the launcher, the Start menu entry and the install
+   - The app image there is named `icepdf`, which the launcher, the Start menu entry and the install
      folder all take, and its icon is `windows/icepdf.ico`.
    - The MSI installs per user, without admin rights, with a Start menu entry (in an "icepdf" group), a
      desktop shortcut and .pdf under "Open with" (`windows/pdf-association.properties`).

@@ -230,9 +230,9 @@ jobs:
           }
           function Installed {
             Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue |
-              Get-ItemProperty | Where-Object DisplayName -eq 'icepdf Viewer'
+              Get-ItemProperty | Where-Object DisplayName -eq 'icepdf'
           }
-          $app = "$env:LOCALAPPDATA\icepdf Viewer\icepdf Viewer.exe"
+          $app = "$env:LOCALAPPDATA\icepdf\icepdf.exe"
           $settings = "$env:USERPROFILE\.icepdf\fx\viewer.properties"
 
           Msi i "$env:RUNNER_TEMP\old.msi"

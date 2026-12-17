@@ -18,7 +18,7 @@ description = 'icepdf native installers for the JavaFX viewer'
 
 evaluationDependsOn(':viewer:viewer-fx')
 
-// the package, launcher and install folder name (/opt/icepdf-viewer); the desktop entry says "icepdf Viewer"
+// the package, launcher and install folder name (/opt/icepdf-viewer); the desktop entry says "icepdf"
 def appName = 'icepdf-viewer'
 def appDescription = 'View, annotate, fill in and sign PDF documents'
 def mainClass = 'org.icepdf.fx.ri.app.ViewerApp'
@@ -71,7 +71,7 @@ def jdkTool = { String name -> new File(packagingJdk.get(), "bin/${name}${isWind
 
 // On Windows the launcher, Start menu entry and install folder are all named for it, so they read as the
 // product does; elsewhere it's the command name.
-def launcherName = isWindows ? 'icepdf Viewer' : appName
+def launcherName = isWindows ? 'icepdf' : appName
 
 def fsOps = project.services.get(FileSystemOperations)
 def archiveOps = project.services.get(ArchiveOperations)
@@ -553,7 +553,7 @@ tasks.register('linuxSnap', Exec) {
 }
 
 // ---- Windows ---------------------------------------------------------------------------------------------
-// The MSI installs per user, without admin rights, into %LOCALAPPDATA%\icepdf Viewer, with a Start menu
+// The MSI installs per user, without admin rights, into %LOCALAPPDATA%\icepdf, with a Start menu
 // entry, a desktop shortcut and .pdf in "Open with". The upgrade code is fixed for good: it's what makes a
 // newer MSI replace an installed one instead of installing beside it.
 def windowsUpgradeUuid = '5a22da91-b5f8-470a-a9ff-08aabc4c1d38'
@@ -586,7 +586,7 @@ tasks.register('windowsMsi', Exec) {
                 '--win-upgrade-uuid', windowsUpgradeUuid,
                 '--dest', distDir.get().asFile
     }
-    // jpackage names it for the product, "icepdf Viewer-8.1.0.msi"; named as the other downloads are instead
+    // jpackage names it for the product, "icepdf-8.1.0.msi"; named as the other downloads are instead
     doLast {
         def msi = distDir.get().asFile.listFiles().find { it.name.endsWith('.msi') }
         msi.renameTo(new File(msi.parentFile, "${appName}-${VERSION}-windows-x64.msi"))
