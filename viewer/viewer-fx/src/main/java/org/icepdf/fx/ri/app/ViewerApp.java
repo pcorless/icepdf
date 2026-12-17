@@ -45,8 +45,13 @@ import org.icepdf.fx.ri.ui.DevToolsWindow;
 import org.icepdf.fx.ri.prefs.PreferencesDialog;
 import org.icepdf.fx.ri.prefs.ViewerPreferences;
 
+import java.io.File;
+import java.io.IOError;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -182,18 +187,56 @@ public class ViewerApp extends Application {
 
     /**
      * A command-line argument as a file: a path, or a {@code file:} URI (what a desktop launcher's
-     * {@code %U} passes).
+     * {@code %U} passes), made absolute against the folder the viewer was started in.  A URI may name
+     * {@code localhost}, carry a {@code #page} fragment, or not be escaped at all ({@code file:///a b.pdf}).
      *
      * @return null when it names no local file path
      */
     static Path argumentPath(String arg) {
         if (arg == null || arg.isBlank()) return null;
         try {
-            if (arg.regionMatches(true, 0, "file:", 0, 5)) return Paths.get(java.net.URI.create(arg));
-            if (arg.matches("(?i)[a-z][a-z0-9+.-]+://.*")) return null;
-            return Paths.get(arg);
-        } catch (IllegalArgumentException | java.nio.file.FileSystemNotFoundException e) {
+            Path path;
+            if (arg.regionMatches(true, 0, "file:", 0, 5)) {
+                path = fileUriPath(arg);
+            } else if (arg.matches("(?i)[a-z][a-z0-9+.-]+://.*")) {
+                return null;
+            } else {
+                path = Paths.get(arg);
+            }
+            return path == null ? null : path.toAbsolutePath().normalize();
+        } catch (IllegalArgumentException | FileSystemNotFoundException | IOError e) {
             // InvalidPathException is an IllegalArgumentException
+            return null;
+        }
+    }
+
+    /** {@link #argumentPath}: a {@code file:} URI's path, or null when it names another host or none. */
+    private static Path fileUriPath(String arg) {
+        URI uri;
+        try {
+            uri = new URI(arg);
+        } catch (URISyntaxException e) {
+            // not escaped: what follows the scheme and an empty or localhost authority is the path as it is
+            String rest = arg.substring(5);
+            if (rest.regionMatches(true, 0, "//localhost/", 0, 12)) {
+                rest = rest.substring(11);
+            } else if (rest.startsWith("///")) {
+                rest = rest.substring(2);
+            } else if (rest.startsWith("//")) {
+                return null;
+            }
+            // file:///C:/a b.pdf names C:/a b.pdf on Windows
+            if (File.separatorChar == '\\' && rest.matches("/[A-Za-z]:.*")) rest = rest.substring(1);
+            return Paths.get(rest);
+        }
+        String path = uri.getPath();
+        if (path == null || path.isEmpty()) return null;
+        String host = uri.getAuthority();
+        if (host != null && (host.isEmpty() || host.equalsIgnoreCase("localhost"))) host = null;
+        try {
+            // without the query and fragment, which a path URI can't have; a share's host stays, for Windows
+            return Paths.get(new URI("file", host, path, null, null));
+        } catch (URISyntaxException e) {
             return null;
         }
     }

@@ -17,7 +17,10 @@ package org.icepdf.fx.ri.app;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
+import java.io.File;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -30,11 +33,54 @@ class ViewerAppTest {
     void argumentPaths() {
         assertEquals(Path.of("/tmp/a b.pdf"), ViewerApp.argumentPath("file:///tmp/a%20b.pdf"));
         assertEquals(Path.of("/tmp/x.pdf"), ViewerApp.argumentPath("/tmp/x.pdf"));
-        assertEquals(Path.of("rel.pdf"), ViewerApp.argumentPath("rel.pdf"));
         assertNull(ViewerApp.argumentPath("https://example.com/x.pdf"));
         assertNull(ViewerApp.argumentPath("file://host:bad/%%"));
         assertNull(ViewerApp.argumentPath(" "));
         assertNull(ViewerApp.argumentPath("a\u0000b"));
+    }
+
+    @DisplayName("a relative path is made absolute against the folder the viewer started in")
+    @Test
+    void relativeArgument() {
+        assertEquals(Path.of("rel.pdf").toAbsolutePath(), ViewerApp.argumentPath("rel.pdf"));
+        assertEquals(Path.of("rel.pdf").toAbsolutePath(), ViewerApp.argumentPath("./a/../rel.pdf"));
+    }
+
+    @DisplayName("a file: URI may name localhost, carry a fragment or query, or not be escaped")
+    @Test
+    void fileUriForms() {
+        assertEquals(Path.of("/tmp/x.pdf"), ViewerApp.argumentPath("file://localhost/tmp/x.pdf"));
+        assertEquals(Path.of("/tmp/x.pdf"), ViewerApp.argumentPath("FILE:///tmp/x.pdf"));
+        assertEquals(Path.of("/tmp/x.pdf"), ViewerApp.argumentPath("file:/tmp/x.pdf"));
+        assertEquals(Path.of("/tmp/x.pdf"), ViewerApp.argumentPath("file:///tmp/x.pdf#page=3"));
+        assertEquals(Path.of("/tmp/x.pdf"), ViewerApp.argumentPath("file:///tmp/x.pdf?a=b"));
+        assertEquals(Path.of("/tmp/a b.pdf"), ViewerApp.argumentPath("file:///tmp/a b.pdf"));
+        assertEquals(Path.of("/tmp/100% sure.pdf"), ViewerApp.argumentPath("file:///tmp/100% sure.pdf"));
+        assertEquals(Path.of("/tmp/a b.pdf"), ViewerApp.argumentPath("file://localhost/tmp/a b.pdf"));
+        assertEquals(Path.of("/tmp/\u00e9t\u00e9.pdf"), ViewerApp.argumentPath("file:///tmp/%C3%A9t%C3%A9.pdf"));
+    }
+
+    @DisplayName("a file: URI naming another host, or no path, is no local file (on Windows a host is a share)")
+    @Test
+    void fileUriNoLocalPath() {
+        if (File.separatorChar == '/') {
+            assertNull(ViewerApp.argumentPath("file://server/share/x.pdf"));
+            assertNull(ViewerApp.argumentPath("file://server/share/a b.pdf"));
+        }
+        assertNull(ViewerApp.argumentPath("file:x.pdf"));
+        assertNull(ViewerApp.argumentPath("file://"));
+    }
+
+    @DisplayName("Windows paths and file: URIs, on Windows")
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void windowsArguments() {
+        assertEquals(Path.of("C:\\Users\\me\\a b.pdf"), ViewerApp.argumentPath("C:\\Users\\me\\a b.pdf"));
+        assertEquals(Path.of("C:\\Users\\me\\a b.pdf"), ViewerApp.argumentPath("C:/Users/me/a b.pdf"));
+        assertEquals(Path.of("C:\\Users\\me\\a b.pdf"), ViewerApp.argumentPath("file:///C:/Users/me/a%20b.pdf"));
+        assertEquals(Path.of("C:\\Users\\me\\a b.pdf"), ViewerApp.argumentPath("file:///C:/Users/me/a b.pdf"));
+        assertEquals(Path.of("\\\\server\\share\\x.pdf"), ViewerApp.argumentPath("\\\\server\\share\\x.pdf"));
+        assertEquals(Path.of("\\\\server\\share\\x.pdf"), ViewerApp.argumentPath("file://server/share/x.pdf"));
     }
 
     @DisplayName("a link's scheme, lower case, even when the link isn't escaped; none for a relative link")
