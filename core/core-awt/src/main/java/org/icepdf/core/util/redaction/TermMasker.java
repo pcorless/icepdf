@@ -143,14 +143,9 @@ public class TermMasker {
         if (text == null || text.isEmpty()) {
             return null;
         }
-        String quoted = Pattern.quote(text);
-        // \b is a word boundary, so it only means anything either side of a word character; for a
-        // term starting or ending in punctuation it would never match.
-        if (term.isWholeWord()) {
-            String prefix = Character.isLetterOrDigit(text.charAt(0)) ? "\\b" : "";
-            String suffix = Character.isLetterOrDigit(text.charAt(text.length() - 1)) ? "\\b" : "";
-            quoted = prefix + quoted + suffix;
-        }
+        // a boundary only where the term starts or ends with a word character, by Unicode: the same
+        // reading the verifier counts whole-word terms with
+        String quoted = term.isWholeWord() ? WholeWords.pattern(text) : Pattern.quote(text);
         int flags = term.isCaseSensitive() ? 0 : Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
         return Pattern.compile(quoted, flags);
     }

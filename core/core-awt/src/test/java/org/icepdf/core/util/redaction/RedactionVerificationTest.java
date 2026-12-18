@@ -397,4 +397,53 @@ public class RedactionVerificationTest {
         assertEquals(1, RedactionVerifier.countInSyntax("BT (Lang) Tj ET", "Lan"), "a string is not a name");
         assertEquals(1, RedactionVerifier.countInSyntax("/Lang (Lan)", "Lan"), "the term in a string beside one");
     }
+
+    /**
+     * GH-735: a whole-word term counts only where it is a whole word, as the search that burns it
+     * and the masker read it. "Klein" (a surname) inside "Kleinwaldau" (a town left on the page)
+     * failed verification though nothing was left.
+     */
+    @DisplayName("a whole-word term inside a longer word is not a leak")
+    @Test
+    public void wholeWordTermsCountOnlyAsWords() {
+        assertEquals(0, RedactionVerifier.countIn("Kleinwaldau, Am Markt", "Klein", true), "inside a word");
+        assertEquals(1, RedactionVerifier.countIn("Kleinwaldau, Am Markt", "Klein", false), "not whole-word");
+        assertEquals(1, RedactionVerifier.countIn("Frau Klein, Kleinwaldau", "Klein", true), "the word itself");
+        assertEquals(0, RedactionVerifier.countIn("Jürgens", "Jürgen", true), "a German surname's stem");
+        assertEquals(0, RedactionVerifier.countIn("Müllerová", "Müller", true), "a letter outside ASCII after it");
+        assertEquals(0, RedactionVerifier.countIn("Rene\u0301e", "Rene", true), "a decomposed accent after it");
+        assertEquals(1, RedactionVerifier.countIn("(José)", "José", true), "ending in an accented letter");
+        assertEquals(1, RedactionVerifier.countIn("Dr.Klein", "Dr.", true), "punctuation at the edge");
+        assertEquals(0, RedactionVerifier.countInSyntax("BT (Kleinwaldau) Tj ET", "Klein", true), "in a string");
+        assertEquals(1, RedactionVerifier.countInSyntax("BT (Klein) Tj ET", "Klein", true), "a word in a string");
+    }
+
+    @DisplayName("a whole-word term left only inside a longer word verifies")
+    @Test
+    public void wholeWordTermInsideAWordVerifies() throws Exception {
+        Document document = open("simple_tj.pdf");
+        RedactionReport report;
+        try {
+            Redactor.configure(document, RedactionRequest.ofTerms(
+                    Collections.singletonList(new SearchTerm("brav", true, true, false))));
+            save(document);
+            report = document.getRedactionReport();
+        } finally {
+            document.dispose();
+        }
+
+        assertNotEquals(RedactionConfidence.FAILED, report.getConfidence(),
+                "\"brav\" is only part of \"bravo\": " + report.toJson());
+        assertEquals(0, report.getRawByteMatchesAfter(), report.toJson());
+    }
+
+    @DisplayName("the masker reads whole words by Unicode")
+    @Test
+    public void maskerReadsWholeWordsByUnicode() {
+        TermMasker masker = new TermMasker(Collections.singletonList(new SearchTerm("José", true, true, false)), "#");
+        assertEquals("by # Díaz", masker.mask("by José Díaz"), "a term ending in an accented letter");
+        assertEquals("Joséphine", masker.mask("Joséphine"), "inside a longer word");
+        TermMasker klein = new TermMasker(Collections.singletonList(new SearchTerm("Klein", true, true, false)), "#");
+        assertEquals("Kleinwaldau, #", klein.mask("Kleinwaldau, Klein"));
+    }
 }

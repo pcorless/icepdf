@@ -106,6 +106,7 @@ public class RedactionVerifier {
     public static void verify(Path writtenFile, Document original, RedactionRequest request,
                               RedactionReport report) {
         List<String> terms = namedTerms(request);
+        Set<String> wholeWords = wholeWordTerms(request);
         List<String> searchFor = whatToLookFor(terms, report);
         Map<String, Integer> before = new LinkedHashMap<>();
         Map<String, Integer> after = new LinkedHashMap<>();
@@ -126,20 +127,23 @@ public class RedactionVerifier {
             String writtenText = allText(writtenBytes, regions);
             String writtenStreams = allStreams(writtenBytes, regions);
             String writtenObjectStreams = allObjectStreams(writtenBytes, regions);
-            Map<String, Integer> inObjects = countInObjects(writtenBytes, terms, regions);
+            Map<String, Integer> inObjects = countInObjects(writtenBytes, terms, wholeWords, regions);
             String originalText = textOf(original, regions);
             String originalStreams = null;
 
             for (String term : searchFor) {
                 String key = salt != null ? hash(term, salt) : term;
-                int had = countIn(originalText, term);
-                int hits = countIn(writtenText, term);
+                boolean wholeWord = wholeWords.contains(term);
+                int had = countIn(originalText, term, wholeWord);
+                int hits = countIn(writtenText, term, wholeWord);
                 before.put(key, had);
                 after.put(key, hits);
                 if (terms.contains(term)) {
                     // named: it should be gone from the whole document.
-                    int raw = countInSyntax(writtenStreams, term) + countRawBytes(writtenBytes, term)
-                            + countRawBytes(writtenObjectStreams.getBytes(StandardCharsets.ISO_8859_1), term)
+                    int raw = countInSyntax(writtenStreams, term, wholeWord)
+                            + countRawBytes(writtenBytes, term, wholeWord)
+                            + countRawBytes(writtenObjectStreams.getBytes(StandardCharsets.ISO_8859_1), term,
+                            wholeWord)
                             + inObjects.getOrDefault(term, 0);
                     rawMatches += raw;
                     leaks += hits + raw;
@@ -194,6 +198,21 @@ public class RedactionVerifier {
             }
         }
         return terms;
+    }
+
+    /**
+     * The named terms to count only where they are whole words. A term named both ways is counted
+     * everywhere, the stricter reading.
+     */
+    private static Set<String> wholeWordTerms(RedactionRequest request) {
+        Set<String> wholeWords = new HashSet<>();
+        Set<String> anywhere = new HashSet<>();
+        for (SearchTerm term : request.getTerms()) {
+            if (term.getTerm() == null || term.getTerm().isEmpty()) continue;
+            (term.isWholeWord() && !term.isRegex() ? wholeWords : anywhere).add(term.getTerm());
+        }
+        wholeWords.removeAll(anywhere);
+        return wholeWords;
     }
 
     private static RedactionConfidence judge(int leaks, int warnings, int unverifiable) {
@@ -304,8 +323,8 @@ public class RedactionVerifier {
      * hex strings, as {@link #streamsOf} covers the rest. A string counted here may have been counted
      * by the scan of the bytes as well: what matters is whether the count is zero.
      */
-    private static Map<String, Integer> countInObjects(byte[] pdf, List<String> terms, List<UnverifiableRegion> regions)
-            throws Exception {
+    private static Map<String, Integer> countInObjects(byte[] pdf, List<String> terms, Set<String> wholeWords,
+                                                       List<UnverifiableRegion> regions) throws Exception {
         Map<String, Integer> counts = new HashMap<>();
         if (terms.isEmpty()) {
             return counts;
@@ -331,7 +350,8 @@ public class RedactionVerifier {
             for (CrossReference crossReference : library.getCrossReferenceRoot().getCrossReferences()) {
                 for (Reference reference : crossReference.getEntries().keySet()) {
                     if (visited.add(reference)) {
-                        countInObject(library, reference, pageContent.contains(reference), terms, counts, regions);
+                        countInObject(library, reference, pageContent.contains(reference), terms, wholeWords,
+                                counts, regions);
                     }
                 }
             }
@@ -342,12 +362,13 @@ public class RedactionVerifier {
     }
 
     private static void countInObject(Library library, Reference reference, boolean isPageContent, List<String> terms,
-                                      Map<String, Integer> counts, List<UnverifiableRegion> regions) {
+                                      Set<String> wholeWords, Map<String, Integer> counts,
+                                      List<UnverifiableRegion> regions) {
         try {
             Object object = library.getObject(reference);
-            countInStrings(library, object, terms, counts, 0);
+            countInStrings(library, object, terms, wholeWords, counts, 0);
             if (object instanceof Stream && !isBinary((Stream) object)) {
-                countInStream(((Stream) object).getDecodedStreamBytes(), isPageContent, terms, counts);
+                countInStream(((Stream) object).getDecodedStreamBytes(), isPageContent, terms, wholeWords, counts);
             }
         } catch (Exception e) {
             regions.add(new UnverifiableRegion(UnverifiableRegion.Reason.STREAM_NOT_PARSED,
@@ -356,7 +377,7 @@ public class RedactionVerifier {
     }
 
     /** Strings nested directly in an object. References aren't followed: each object gets its own turn. */
-    private static void countInStrings(Library library, Object value, List<String> terms,
+    private static void countInStrings(Library library, Object value, List<String> terms, Set<String> wholeWords,
                                        Map<String, Integer> counts, int depth) {
         if (depth > 64) {
             return;
@@ -364,17 +385,17 @@ public class RedactionVerifier {
         if (value instanceof StringObject) {
             String text = TermMasker.decodeString(library, (StringObject) value);
             for (String term : terms) {
-                counts.merge(term, countIn(text, term), Integer::sum);
+                counts.merge(term, countIn(text, term, wholeWords.contains(term)), Integer::sum);
             }
         } else if (value instanceof Dictionary) {
-            countInStrings(library, ((Dictionary) value).getEntries(), terms, counts, depth + 1);
+            countInStrings(library, ((Dictionary) value).getEntries(), terms, wholeWords, counts, depth + 1);
         } else if (value instanceof DictionaryEntries) {
             for (Object entry : ((DictionaryEntries) value).values()) {
-                countInStrings(library, entry, terms, counts, depth + 1);
+                countInStrings(library, entry, terms, wholeWords, counts, depth + 1);
             }
         } else if (value instanceof List) {
             for (Object entry : (List<?>) value) {
-                countInStrings(library, entry, terms, counts, depth + 1);
+                countInStrings(library, entry, terms, wholeWords, counts, depth + 1);
             }
         }
     }
@@ -406,7 +427,8 @@ public class RedactionVerifier {
      * @param hexOnly only hex strings are counted: for page content, whose other text is already
      *                searched, but where a hex string can hold alternate text no search decodes
      */
-    private static void countInStream(byte[] bytes, boolean hexOnly, List<String> terms, Map<String, Integer> counts) {
+    private static void countInStream(byte[] bytes, boolean hexOnly, List<String> terms, Set<String> wholeWords,
+                                      Map<String, Integer> counts) {
         if (bytes == null || bytes.length == 0) {
             return;
         }
@@ -426,10 +448,11 @@ public class RedactionVerifier {
             hexStrings.append(new String(decoded, StandardCharsets.UTF_16LE)).append('\n');
         }
         for (String term : terms) {
+            boolean wholeWord = wholeWords.contains(term);
             // the same characters read the same in several encodings, so the most of them, not the sum
-            int inText = hexOnly ? 0
-                    : Math.max(countInSyntax(latin1, term), Math.max(countIn(utf8, term), countIn(utf16, term)));
-            counts.merge(term, inText + countIn(hexStrings.toString(), term), Integer::sum);
+            int inText = hexOnly ? 0 : Math.max(countInSyntax(latin1, term, wholeWord),
+                    Math.max(countIn(utf8, term, wholeWord), countIn(utf16, term, wholeWord)));
+            counts.merge(term, inText + countIn(hexStrings.toString(), term, wholeWord), Integer::sum);
         }
     }
 
@@ -464,9 +487,9 @@ public class RedactionVerifier {
      * Scans the file as bytes, in both of the encodings PDF writes text in. Catches what is stored
      * uncompressed and outside any page: metadata, names, an annotation's own strings.
      */
-    private static int countRawBytes(byte[] pdf, String term) {
-        return countInSyntax(new String(pdf, StandardCharsets.ISO_8859_1), term)
-                + countInSyntax(new String(pdf, StandardCharsets.UTF_16BE), term);
+    private static int countRawBytes(byte[] pdf, String term, boolean wholeWord) {
+        return countInSyntax(new String(pdf, StandardCharsets.ISO_8859_1), term, wholeWord)
+                + countInSyntax(new String(pdf, StandardCharsets.UTF_16BE), term, wholeWord);
     }
 
     /**
@@ -485,6 +508,11 @@ public class RedactionVerifier {
      * {@link #countInObjects}, so a string that only looks like a name here is still counted there.
      */
     static int countInSyntax(String haystack, String needle) {
+        return countInSyntax(haystack, needle, false);
+    }
+
+    /** {@link #countInSyntax(String, String)}, counting a whole-word term only where it is a whole word. */
+    static int countInSyntax(String haystack, String needle, boolean wholeWord) {
         if (haystack == null || needle == null || needle.isEmpty()) {
             return 0;
         }
@@ -497,6 +525,9 @@ public class RedactionVerifier {
                 continue;
             }
             if (nameable && insideNameWord(haystack, i, end)) {
+                continue;
+            }
+            if (wholeWord && !WholeWords.isWholeWord(haystack, i, end)) {
                 continue;
             }
             count++;
@@ -551,13 +582,16 @@ public class RedactionVerifier {
                 || c == '[' || c == ']' || c == '/' || c == '<' || c == '>' || c == '{' || c == '}' || c == '%';
     }
 
-    private static int countIn(String haystack, String needle) {
+    /** Occurrences of a term; a whole-word term counts only where it is a whole word. */
+    static int countIn(String haystack, String needle, boolean wholeWord) {
         if (haystack == null || needle == null || needle.isEmpty()) {
             return 0;
         }
         int count = 0;
         for (int i = haystack.indexOf(needle); i >= 0; i = haystack.indexOf(needle, i + needle.length())) {
-            count++;
+            if (!wholeWord || WholeWords.isWholeWord(haystack, i, i + needle.length())) {
+                count++;
+            }
         }
         return count;
     }
