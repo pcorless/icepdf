@@ -108,8 +108,15 @@ gradle --offline -PofflineRepo=$PWD/maven -PsingleJdk \
 ```
 
 The offline folder needs only what that task resolves: the build's plugins and the viewer's runtime
-dependencies, not the tests', examples' or QA tools'. The quickest way to list them is a build with
-network from an empty Gradle user home: what lands in its `caches/modules-2` is the list.
+dependencies, not the tests', examples' or QA tools'. **`packaging/flathub/generate-sources.sh`** lists
+them for flatpak-builder: it runs the
+[flatpak-gradle-generator](https://github.com/jwharm/flatpak-gradle-generator) plugin in the projects
+that build compiles (the root `build.gradle` names them) and merges their lists into one
+`flatpak-sources.json`, with each file's URL, sha512 and place in the folder. `-a` sets the architecture
+the entries are marked for (default x86_64), `-r` the folder (default `offline-repository`, the same
+value the manifest passes in `-PofflineRepo`) and `-o` the output file. JavaFX's jars are
+platform-specific, so run it on the architecture it's for. Run it again when a dependency or plugin
+changes.
 
 ## CI
 

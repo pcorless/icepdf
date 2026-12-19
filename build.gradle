@@ -1,3 +1,9 @@
+// Lists every dependency of the Flathub source build for flatpak-builder, which downloads them into an
+// offline repository before building without network: packaging/flathub/generate-sources.sh runs it.
+plugins {
+    id 'io.github.jwharm.flatpak-gradle-generator' version '1.9.0' apply false
+}
+
 apply plugin: 'distribution'
 apply plugin: 'project-report'
 
@@ -10,6 +16,25 @@ ext.javaTarget = { Project p, int version ->
         p.tasks.withType(JavaCompile).configureEach { options.release = version }
     } else {
         p.java.toolchain.languageVersion = JavaLanguageVersion.of(version)
+    }
+}
+
+// The projects the Flathub build compiles (packaging/README.md, "Source builds without network"), and
+// the root, whose build script classpath holds this plugin. Each writes its own list; the script merges
+// them. -PflatpakArch marks the entries with only-arches, for the platform-specific JavaFX jars.
+// -PflatpakRepo is the offline repository's folder, as the manifest passes it in -PofflineRepo.
+def flatpakProjects = [':', ':core:core-awt', ':core:core-fonts', ':viewer:viewer-fx', ':packaging']
+configure(flatpakProjects.collect { project(it) }) { p ->
+    p.apply plugin: 'io.github.jwharm.flatpak-gradle-generator'
+    p.tasks.named('flatpakGradleGenerator') {
+        def name = p == rootProject ? 'root' : p.path.substring(1).replace(':', '-')
+        outputFile = rootProject.layout.buildDirectory.file("flatpak/generated/${name}.json")
+        downloadDirectory = providers.gradleProperty('flatpakRepo').orElse('offline-repository')
+        onlyArches = providers.gradleProperty('flatpakArch')
+        // the build runs no tests and no coverage
+        excludeConfigurations = provider {
+            p.configurations.names.findAll { it.startsWith('test') || it.startsWith('jacoco') }
+        }
     }
 }
 
