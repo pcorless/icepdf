@@ -5,6 +5,10 @@
   </picture>
 </p>
 
+<p align="center">
+  <a href="https://central.sonatype.com/artifact/com.github.pcorless.icepdf/icepdf-core"><img alt="Maven Central" src="https://img.shields.io/maven-central/v/com.github.pcorless.icepdf/icepdf-core"></a>
+</p>
+
 icepdf is a fast, pure-Java PDF library. It parses and renders PDF documents with nothing but Java, at speeds
 that keep pace with native renderers. Embed it in a server to rasterize pages, or ship one of the two ready-made
 viewers, JavaFX or Swing, with annotations, forms, search, redaction and digital signatures built in.
