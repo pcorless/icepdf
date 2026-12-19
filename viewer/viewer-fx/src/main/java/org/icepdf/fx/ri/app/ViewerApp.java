@@ -45,8 +45,13 @@ import org.icepdf.fx.ri.ui.DevToolsWindow;
 import org.icepdf.fx.ri.prefs.PreferencesDialog;
 import org.icepdf.fx.ri.prefs.ViewerPreferences;
 
+import java.io.File;
+import java.io.IOError;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -140,8 +145,37 @@ public class ViewerApp extends Application {
         }
     };
 
+    // the single-instance socket this viewer listens on, when it's the one others hand off to
+    private static volatile SingleInstance singleInstance;
+
+    /**
+     * Starts the viewer, or hands the files to the viewer already running and returns (see
+     * {@link SingleInstance}).
+     */
     public static void main(String[] args) {
+        SingleInstance.Result result = SingleInstance.start(ViewerPreferences.home(), handOffArguments(args),
+                System.getProperty(SingleInstance.PROPERTY));
+        // started as an Application (the packaged launcher's main class), JavaFX is already running and
+        // would keep this JVM alive with no window: end it outright
+        if (result instanceof SingleInstance.HandedOff) System.exit(0);
+        if (result instanceof SingleInstance.Primary primary) singleInstance = primary.instance();
+        LogFile.install(ViewerPreferences.home());
         launch(args);
+    }
+
+    /**
+     * The arguments as the running viewer takes them: the files as absolute paths, since it was
+     * started somewhere else; what names no file as it is, for it to report.  JavaFX's named
+     * parameters ({@code --name=value}) are left out, as {@code getUnnamed()} leaves them out.
+     */
+    static List<String> handOffArguments(String[] args) {
+        List<String> handed = new ArrayList<>();
+        for (String arg : args) {
+            if (arg.startsWith("--") && arg.indexOf('=') > 2) continue;
+            Path file = argumentPath(arg);
+            handed.add(file != null ? file.toString() : arg);
+        }
+        return handed;
     }
 
     @Override
@@ -164,6 +198,12 @@ public class ViewerApp extends Application {
         List<String> args = getParameters().getUnnamed();
         AppWindow first = createWindow(stage);
         if (Boolean.getBoolean(DevToolsWindow.OPEN_PROPERTY)) DevToolsWindow.show(first.viewer().getTheme());
+        openArguments(first, args);
+        if (singleInstance != null) singleInstance.listen(this::receive);
+    }
+
+    /** The command line's files: the first in {@code first}, the rest in tabs (or windows, without tabs). */
+    private void openArguments(AppWindow first, List<String> args) {
         boolean firstFile = true;
         for (String arg : args) {
             Path file = argumentPath(arg);
@@ -181,19 +221,116 @@ public class ViewerApp extends Application {
     }
 
     /**
+     * Another launch's arguments (from {@link SingleInstance}'s thread): opened on the FX thread.
+     *
+     * @return false when they weren't opened within a few seconds (the viewer is busy or closing), so
+     * the launch starts a viewer of its own
+     */
+    private boolean receive(List<String> args) {
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean taken = new java.util.concurrent.atomic.AtomicBoolean();
+        try {
+            Platform.runLater(() -> {
+                try {
+                    taken.set(openHandedOff(args));
+                } finally {
+                    done.countDown();
+                }
+            });
+            return done.await(5, java.util.concurrent.TimeUnit.SECONDS) && taken.get();
+        } catch (IllegalStateException e) {
+            // the toolkit has exited
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /**
+     * Opens another launch's files in the focused window (or the last one), in new tabs, and brings
+     * that window to the front.  Launched again with no file, the viewer just comes to the front.
+     *
+     * @return false when there is no window to open them in (the viewer is closing)
+     */
+    boolean openHandedOff(List<String> args) {
+        AppWindow target = windows.stream().filter(w -> w.stage().isFocused()).findFirst()
+                .orElse(windows.isEmpty() ? null : windows.get(windows.size() - 1));
+        if (target == null) return false;
+        for (String arg : args) {
+            Path file = argumentPath(arg);
+            if (file == null) {
+                target.viewer().showError(Messages.format("viewerApp.badArgument", arg));
+            } else if (features.isMultipleDocuments()) {
+                target.viewer().openInNewTab(file);
+            } else if (target.viewer().getSession().getDocument() == null) {
+                target.viewer().open(file);
+            } else {
+                target = newWindow(file);
+            }
+        }
+        Stage stage = target.stage();
+        // a desktop may refuse to raise a window the user didn't click (Wayland's focus-stealing
+        // prevention); it marks the window as wanting attention instead
+        stage.setIconified(false);
+        stage.show();
+        stage.toFront();
+        stage.requestFocus();
+        return true;
+    }
+
+    /**
      * A command-line argument as a file: a path, or a {@code file:} URI (what a desktop launcher's
-     * {@code %U} passes).
+     * {@code %U} passes), made absolute against the folder the viewer was started in.  A URI may name
+     * {@code localhost}, carry a {@code #page} fragment, or not be escaped at all ({@code file:///a b.pdf}).
      *
      * @return null when it names no local file path
      */
     static Path argumentPath(String arg) {
         if (arg == null || arg.isBlank()) return null;
         try {
-            if (arg.regionMatches(true, 0, "file:", 0, 5)) return Paths.get(java.net.URI.create(arg));
-            if (arg.matches("(?i)[a-z][a-z0-9+.-]+://.*")) return null;
-            return Paths.get(arg);
-        } catch (IllegalArgumentException | java.nio.file.FileSystemNotFoundException e) {
+            Path path;
+            if (arg.regionMatches(true, 0, "file:", 0, 5)) {
+                path = fileUriPath(arg);
+            } else if (arg.matches("(?i)[a-z][a-z0-9+.-]+://.*")) {
+                return null;
+            } else {
+                path = Paths.get(arg);
+            }
+            return path == null ? null : path.toAbsolutePath().normalize();
+        } catch (IllegalArgumentException | FileSystemNotFoundException | IOError e) {
             // InvalidPathException is an IllegalArgumentException
+            return null;
+        }
+    }
+
+    /** {@link #argumentPath}: a {@code file:} URI's path, or null when it names another host or none. */
+    private static Path fileUriPath(String arg) {
+        URI uri;
+        try {
+            uri = new URI(arg);
+        } catch (URISyntaxException e) {
+            // not escaped: what follows the scheme and an empty or localhost authority is the path as it is
+            String rest = arg.substring(5);
+            if (rest.regionMatches(true, 0, "//localhost/", 0, 12)) {
+                rest = rest.substring(11);
+            } else if (rest.startsWith("///")) {
+                rest = rest.substring(2);
+            } else if (rest.startsWith("//")) {
+                return null;
+            }
+            // file:///C:/a b.pdf names C:/a b.pdf on Windows
+            if (File.separatorChar == '\\' && rest.matches("/[A-Za-z]:.*")) rest = rest.substring(1);
+            return Paths.get(rest);
+        }
+        String path = uri.getPath();
+        if (path == null || path.isEmpty()) return null;
+        String host = uri.getAuthority();
+        if (host != null && (host.isEmpty() || host.equalsIgnoreCase("localhost"))) host = null;
+        try {
+            // without the query and fragment, which a path URI can't have; a share's host stays, for Windows
+            return Paths.get(new URI("file", host, path, null, null));
+        } catch (URISyntaxException e) {
             return null;
         }
     }
@@ -275,8 +412,15 @@ public class ViewerApp extends Application {
 
     @Override
     public void stop() {
+        stopSingleInstance();
         for (AppWindow window : new ArrayList<>(windows)) window.viewer().dispose();
         if (preferences != null) preferences.save();
+    }
+
+    private static void stopSingleInstance() {
+        SingleInstance instance = singleInstance;
+        singleInstance = null;
+        if (instance != null) instance.close();
     }
 
     public List<AppWindow> getWindows() {
@@ -318,6 +462,8 @@ public class ViewerApp extends Application {
         window.stage().hide();
         windows.remove(window);
         if (windows.isEmpty()) {
+            // a launch from now on starts a viewer of its own, rather than handing off to one that's ending
+            stopSingleInstance();
             preferences.save();
             Platform.exit();
         }

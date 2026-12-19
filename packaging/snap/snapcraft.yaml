@@ -1,0 +1,78 @@
+# The Snap Store package of the JavaFX viewer. The snapProject task fills in the @TOKENS@ and lays this
+# out beside root/, the files the deb installs (from the same app image), as build/snap/snap/snapcraft.yaml.
+# Build it there with snapcraft pack (packaging/README.md); CI builds it with snapcore/action-build.
+name: icepdf
+base: core24
+version: '@VERSION@'
+grade: @GRADE@
+confinement: strict
+license: Apache-2.0
+title: icepdf
+# the store listing: the summary and description here win over the metainfo's, which Flathub and the
+# other software centres show (they leave out the Excisa paragraph)
+summary: View, annotate, fill in and sign PDF documents
+description: |
+  icepdf is an open-source Java PDF engine for viewing, printing, searching,
+  annotating and extracting content from PDF documents. This snap is the
+  icepdf viewer, with its own Java runtime: no Java installation is needed.
+
+  - View, search and print, with thumbnails, bookmarks and tabs
+  - Highlight, comment, draw and stamp; review comments on a board
+  - Fill in forms, sign documents and check signatures
+  - Search for text and redact it for good
+  - Light, dark and high-contrast themes, in a dozen languages
+
+  Maintained for over 20 years. Documentation, downloads and the embeddable
+  Java library: https://pcorless.github.io/icepdf/
+
+  Need secure PDF redaction for financial or medical documents? See Excisa,
+  built on icepdf: https://excisa.com
+contact: snaps@excisa.com
+issues: https://github.com/pcorless/icepdf/issues
+source-code: https://github.com/pcorless/icepdf
+website: https://pcorless.github.io/icepdf/
+# the icon comes from the AppStream metainfo
+adopt-info: viewer
+platforms:
+  amd64:
+
+apps:
+  icepdf:
+    command: opt/icepdf-viewer/bin/icepdf-viewer
+    desktop: usr/share/applications/io.github.pcorless.icepdf.desktop
+    common-id: io.github.pcorless.icepdf
+    # GTK 3, fonts, themes and the desktop, Wayland, X11 and OpenGL plugs, from the gnome-46-2404 snap
+    extensions: [ gnome ]
+    plugs:
+      - home
+      - removable-media
+      # documents loaded over HTTP
+      - network
+      - cups
+    environment:
+      # Java takes user.home from the passwd entry, the real home, where a strict snap can't create the
+      # dot-folders the viewer keeps its settings in (~/.icepdf/fx) and java.util.prefs uses (~/.java):
+      # both go in the snap's common folder instead, one folder for every revision, so a refresh neither
+      # copies them nor a revert rolls them back (the settings files are read by every version alike).
+      JAVA_TOOL_OPTIONS: >-
+        -Dorg.icepdf.fx.viewer.home=$SNAP_USER_COMMON/.icepdf/fx
+        -Djava.util.prefs.userRoot=$SNAP_USER_COMMON/.java
+
+parts:
+  viewer:
+    plugin: dump
+    source: root
+    parse-info: [ usr/share/metainfo/io.github.pcorless.icepdf.metainfo.xml ]
+    # what the runtime's native code links that neither core24 nor the gnome extension has
+    stage-packages:
+      - libgl1
+      - libx11-6
+      - libxext6
+      - libxxf86vm1
+
+# The runtime's JNI libraries are loaded by Java itself (System.loadLibrary), which the library linter
+# can't see: it reports every one as unused.
+lint:
+  ignore:
+    - library:
+        - opt/icepdf-viewer/**

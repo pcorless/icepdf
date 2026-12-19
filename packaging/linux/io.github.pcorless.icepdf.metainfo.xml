@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metainfo for the JavaFX viewer: what software centres (GNOME Software, KDE Discover, the
+     Snap Store, Flathub) show for it. Installed to /usr/share/metainfo by the deb, rpm and AppImage.
+     Check with: appstreamcli validate packaging/linux/io.github.pcorless.icepdf.metainfo.xml
+     On release day add a <release> at the top of <releases>. -->
+<component type="desktop-application">
+  <id>io.github.pcorless.icepdf</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+
+  <name>icepdf</name>
+  <summary>View, annotate, fill in and sign PDF documents</summary>
+  <developer id="io.github.pcorless">
+    <name>icepdf</name>
+  </developer>
+
+  <description>
+    <p>
+      icepdf is a desktop PDF viewer built on the icepdf rendering library, an open-source PDF engine
+      written in Java.
+    </p>
+    <ul>
+      <li>View, search and print PDF documents, with thumbnails, bookmarks and tabs</li>
+      <li>Highlight, underline and strike out text; add notes, free text, ink, shapes and stamps</li>
+      <li>Review comments on a board, grouped by colour label, author or type</li>
+      <li>Fill in and save forms</li>
+      <li>Sign documents, and check the signatures in documents you receive</li>
+      <li>Search for text and redact it for good</li>
+      <li>Light, dark and high-contrast themes, and translations into a dozen languages</li>
+    </ul>
+    <p>
+      It carries its own Java runtime: no Java installation is needed.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.github.pcorless.icepdf.desktop</launchable>
+  <provides>
+    <binary>icepdf-viewer</binary>
+    <mediatype>application/pdf</mediatype>
+  </provides>
+
+  <categories>
+    <category>Office</category>
+    <category>Viewer</category>
+  </categories>
+  <keywords>
+    <keyword>PDF</keyword>
+    <keyword>Viewer</keyword>
+    <keyword>Document</keyword>
+    <keyword>Annotate</keyword>
+    <keyword>Sign</keyword>
+    <keyword>Form</keyword>
+  </keywords>
+
+  <url type="homepage">https://pcorless.github.io/icepdf/</url>
+  <url type="bugtracker">https://github.com/pcorless/icepdf/issues</url>
+  <url type="help">https://github.com/pcorless/icepdf/wiki</url>
+  <url type="vcs-browser">https://github.com/pcorless/icepdf</url>
+  <url type="contribute">https://github.com/pcorless/icepdf/blob/main/CONTRIBUTING.md</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>A report with highlights and the comments panel</caption>
+      <image type="source" width="1200" height="800">https://pcorless.github.io/icepdf/assets/img/hero-light.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The dark theme</caption>
+      <image type="source" width="1200" height="800">https://pcorless.github.io/icepdf/assets/img/hero-dark.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The annotation board, comments grouped by colour label</caption>
+      <image type="source" width="1240" height="788">https://pcorless.github.io/icepdf/assets/img/viewer-fx-board.png</image>
+    </screenshot>
+  </screenshots>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#c4eaff</color>
+    <color type="primary" scheme_preference="dark">#272485</color>
+  </branding>
+
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="8.0.0" date="2026-11-04">
+      <url type="details">https://github.com/pcorless/icepdf/releases/tag/v8.0.0</url>
+      <description>
+        <p>The first release with the JavaFX viewer.</p>
+      </description>
+    </release>
+  </releases>
+</component>

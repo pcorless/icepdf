@@ -15,8 +15,6 @@
  */
 package org.icepdf.fx.ri.app;
 
-import javafx.application.Application;
-
 /**
  * Starts {@link ViewerApp} from a single jar with JavaFX inside it ({@code java -jar
  * icepdf-viewer-fx-<version>-jar-with-dependencies.jar}).  The Java launcher refuses a main class
@@ -29,6 +27,7 @@ public final class Launcher {
     }
 
     public static void main(String[] args) {
-        Application.launch(ViewerApp.class, args);
+        // ViewerApp.main hands the files to a running viewer, or launches this one
+        ViewerApp.main(args);
     }
 }

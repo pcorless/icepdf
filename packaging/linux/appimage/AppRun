@@ -1,0 +1,4 @@
+#!/bin/sh
+# The AppImage's entry point: runs the viewer's launcher from inside the mounted image.
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "$HERE/opt/icepdf-viewer/bin/icepdf-viewer" "$@"

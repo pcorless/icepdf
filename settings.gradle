@@ -1,9 +1,32 @@
+// -PofflineRepo=<folder>: resolve every plugin and dependency from that Maven-layout folder and nothing
+// else, for builds without network such as Flathub's (packaging/README.md, "Source builds without
+// network"). Run with --offline too.
+pluginManagement {
+    def offlineRepo = providers.gradleProperty('offlineRepo').orNull
+    if (offlineRepo) {
+        repositories {
+            maven { url = file(offlineRepo).toURI() }
+        }
+    }
+}
+def offlineRepo = providers.gradleProperty('offlineRepo').orNull
+if (offlineRepo) {
+    dependencyResolutionManagement {
+        // the projects' own repositories (mavenCentral and the like) are ignored
+        repositoriesMode = RepositoriesMode.PREFER_SETTINGS
+        repositories {
+            maven { url = file(offlineRepo).toURI() }
+        }
+    }
+}
+
 include 'core:core-awt',
         'core:core-fonts',
         'core:core-test-support',
         'viewer:viewer-awt',
         'viewer:viewer-fx',
         'qa:viewer-jfx',
+        'packaging',
         'examples:annotation:callback',
         'examples:annotation:creation',
         'examples:capture:listener',

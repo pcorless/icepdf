@@ -4,11 +4,7 @@ plugins {
 }
 
 // JavaFX 22 (system colour scheme API) still runs on Java 17; 23+ would need Java 21.
-java {
-    toolchain {
-        languageVersion = JavaLanguageVersion.of(17)
-    }
-}
+rootProject.javaTarget(project, 17)
 
 repositories {
     mavenCentral()
@@ -125,7 +121,7 @@ def baseAppendixName  = 'viewer-fx'
 
 
 javafx {
-    version = "22.0.2"
+    version = "${JAVAFX_VERSION}"
     modules = [ 'javafx.base', 'javafx.controls', 'javafx.graphics' ]
 }
 

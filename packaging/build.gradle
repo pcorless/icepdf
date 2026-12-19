@@ -1,0 +1,669 @@
+// Native installers for the JavaFX viewer (GH-147): a jlinked Java runtime with JavaFX in it, a jpackage
+// app image built on that runtime, and the installers made from the app image.
+//
+//   ./gradlew :packaging:appImage   build/app-image/icepdf-viewer, run with bin/icepdf-viewer [file.pdf]
+//   ./gradlew :packaging:linuxDeb   build/dist/deb/icepdf-viewer_<deb version>_amd64.deb
+//   ./gradlew :packaging:linuxRpm   build/dist/rpm/icepdf-viewer-<rpm version>-1.x86_64.rpm (needs rpmbuild)
+//   ./gradlew :packaging:appImageBundle   build/dist/appimage/icepdf-viewer-<VERSION>-x86_64.AppImage
+//   ./gradlew :packaging:linuxTarGz build/dist/tar/icepdf-viewer-<VERSION>-linux-x64.tar.gz
+//   ./gradlew :packaging:linuxSnap  build/dist/snap/icepdf_<snap version>_amd64.snap (needs snapcraft)
+//   ./gradlew :packaging:windowsMsi build/dist/msi/icepdf-viewer-<VERSION>-windows-x64.msi (needs the WiX Toolset 3)
+//   ./gradlew :packaging:windowsZip build/dist/zip/icepdf-viewer-<VERSION>-windows-x64.zip
+//
+// jpackage can't cross-build: each OS makes its own installers. See packaging/README.md.
+
+import java.security.MessageDigest
+
+description = 'icepdf native installers for the JavaFX viewer'
+
+evaluationDependsOn(':viewer:viewer-fx')
+
+// the package, launcher and install folder name (/opt/icepdf-viewer); the desktop entry says "icepdf"
+def appName = 'icepdf-viewer'
+def appDescription = 'View, annotate, fill in and sign PDF documents'
+def mainClass = 'org.icepdf.fx.ri.app.ViewerApp'
+// jpackage takes only a numeric version: 8.1.0-SNAPSHOT is packaged as 8.1.0. -PinstallerAppVersion
+// overrides it: CI builds a second, newer MSI with it, to upgrade the first.
+def appVersion = findProperty('installerAppVersion') ?: VERSION.replaceFirst(/-.*$/, '')
+def homepage = 'https://github.com/pcorless/icepdf'
+
+// The runtime's modules: what jdeps finds for the viewer and its jars (Bouncy Castle needs java.sql), plus
+// what's only reached at run time: the CJK and other charsets PDF encodings use, the locales the viewer is
+// translated into, JavaFX's jdk.unsupported, EC keys for signatures and zip file systems. Re-check with
+// jdeps when the dependencies change (packaging/README.md).
+def runtimeModules = [
+        'java.base', 'java.desktop', 'java.logging', 'java.management', 'java.naming', 'java.net.http',
+        'java.prefs', 'java.sql', 'java.xml', 'jdk.jfr',
+        'javafx.base', 'javafx.controls', 'javafx.graphics',
+        'jdk.charsets', 'jdk.crypto.ec', 'jdk.localedata', 'jdk.unsupported', 'jdk.zipfs']
+
+// The locale data the runtime keeps: the viewer's translations. Other locales format dates and numbers as
+// English does; all of them saves 9 MB.
+def runtimeLocales = ['en', 'da', 'de', 'es', 'fi', 'fr', 'it', 'nl', 'no', 'nb', 'nn', 'pt', 'sv', 'zh']
+
+// A share of the machine's memory rather than a fixed -Xmx: large pages at high zoom need the room, and
+// the JVM's default is only a quarter.
+def jvmOptions = ['-XX:MaxRAMPercentage=50']
+
+// Gluon's JavaFX jmods, which carry the native libraries and the legal notices the Maven jars don't.
+// Checksums from https://download2.gluonhq.com/openjfx/<version>/openjfx-<version>_<platform>_bin-jmods.zip.sha256,
+// pinned here so a changed download fails the build; add a version's checksums when JAVAFX_VERSION changes.
+def javafxJmodSha256 = [
+        '22.0.2': [
+                'linux-x64'    : 'd44bff3b94d5668fdee18a938d7b1269026d663d44765f02d29a9bdfd3fa1eb0',
+                'linux-aarch64': '3d5457136690c4f5bb9522d38b45218e045bdac13c24aa4c808c7c8d17d039c7',
+                'windows-x64'  : 'f9376d200f5c5b85327d575c1ec1482e6455f19916577f7e2fc9be2f48bb29b6',
+                'osx-x64'      : '115cb08bb59d880cfff6e51e0bf0dcc45785ed9d456b8b8425597b04da6ab3d4',
+                'osx-aarch64'  : '813c6748f7c99cb7a579d48b48a087b4682b1fad1fc1a4fe5f9b21cf872b15a7']]
+
+def osName = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+def isWindows = osName.contains('win')
+def isMac = osName.contains('mac')
+def isLinux = !isWindows && !isMac
+def fxPlatform = (isWindows ? 'windows' : isMac ? 'osx' : 'linux') + '-' +
+        (System.getProperty('os.arch') in ['aarch64', 'arm64'] ? 'aarch64' : 'x64')
+
+// The packaging JDK, for its jlink, jpackage and jmods. The viewer itself stays compiled for Java 17.
+// With -PsingleJdk it's the JDK running Gradle.
+def packagingJdk = rootProject.singleJdk
+        ? providers.provider {
+            if (!JavaVersion.current().isCompatibleWith(JavaVersion.VERSION_21)) {
+                throw new GradleException("-PsingleJdk packages with the JDK running Gradle, ${JavaVersion.current()}; it must be 21 or newer")
+            }
+            new File(System.getProperty('java.home'))
+        }
+        : javaToolchains.launcherFor {
+            languageVersion = JavaLanguageVersion.of(21)
+        }.map { it.metadata.installationPath.asFile }
+def jdkTool = { String name -> new File(packagingJdk.get(), "bin/${name}${isWindows ? '.exe' : ''}").path }
+
+// On Windows the launcher, Start menu entry and install folder are all named for it, so they read as the
+// product does; elsewhere it's the command name.
+def launcherName = isWindows ? 'icepdf' : appName
+
+def fsOps = project.services.get(FileSystemOperations)
+def archiveOps = project.services.get(ArchiveOperations)
+
+def sha256 = { File file ->
+    def digest = MessageDigest.getInstance('SHA-256')
+    file.withInputStream { input ->
+        byte[] buffer = new byte[65536]
+        int read
+        while ((read = input.read(buffer)) > 0) {
+            digest.update(buffer, 0, read)
+        }
+    }
+    digest.digest().encodeHex().toString()
+}
+
+// Downloads url to file unless it's there already with the expected SHA-256, and fails on any other.
+def download = { String url, File file, String expected ->
+    if (file.isFile() && sha256(file) == expected) {
+        return
+    }
+    println "Downloading ${url}"
+    file.parentFile.mkdirs()
+    URI.create(url).toURL().withInputStream { input -> file.withOutputStream { it << input } }
+    def actual = sha256(file)
+    if (actual != expected) {
+        file.delete()
+        throw new GradleException("${url}: SHA-256 is ${actual}, expected ${expected}")
+    }
+}
+
+def jmodsDir = layout.buildDirectory.dir("javafx-jmods/${JAVAFX_VERSION}-${fxPlatform}")
+def runtimeDir = layout.buildDirectory.dir('runtime')
+def appInputDir = layout.buildDirectory.dir('app-input')
+def appImageDir = layout.buildDirectory.dir('app-image')
+// the launcher's icon: Windows takes an .ico, Linux a PNG
+def appIcon = isWindows ? file('windows/icepdf.ico')
+        : rootProject.file('viewer/viewer-fx/src/main/resources/org/icepdf/fx/images/icepdf-app-icon-256x256.png')
+def licenseFile = rootProject.file('licenses/ApacheLICENSE-2.0.txt')
+def legalDir = layout.buildDirectory.dir('legal/legal')
+
+// -PjavafxJmodsZip=<file>: that zip instead of the download, for builds without network; it's checked
+// against the same pinned SHA-256
+tasks.register('javafxJmods') {
+    group = 'distribution'
+    description = "Downloads Gluon's JavaFX ${JAVAFX_VERSION} jmods for ${fxPlatform} and checks them against the pinned checksum"
+    def version = JAVAFX_VERSION
+    def expected = javafxJmodSha256[version]?.get(fxPlatform)
+    def name = "openjfx-${version}_${fxPlatform}_bin-jmods.zip"
+    def localZip = providers.gradleProperty('javafxJmodsZip').map { file(it) }
+    def zip = localZip.orElse(layout.buildDirectory.file("downloads/${name}").map { it.asFile })
+    inputs.property('sha256', expected ?: 'none')
+    outputs.dir jmodsDir
+    doLast {
+        if (!expected) {
+            throw new GradleException("No pinned checksum for the JavaFX ${version} jmods on ${fxPlatform}: add it to packaging/build.gradle")
+        }
+        def zipFile = zip.get()
+        if (localZip.isPresent()) {
+            def actual = sha256(zipFile)
+            if (actual != expected) {
+                throw new GradleException("${zipFile}: SHA-256 is ${actual}, expected ${expected} (the JavaFX ${version} jmods for ${fxPlatform})")
+            }
+        } else {
+            download("https://download2.gluonhq.com/openjfx/${version}/${name}", zipFile, expected)
+        }
+        fsOps.sync {
+            from(archiveOps.zipTree(zipFile)) {
+                include '**/*.jmod'
+                eachFile { it.path = it.name }
+            }
+            includeEmptyDirs = false
+            into jmodsDir
+        }
+    }
+}
+
+tasks.register('jlinkRuntime', Exec) {
+    group = 'distribution'
+    description = 'Links the Java runtime the installers carry: the JDK modules the viewer needs, and JavaFX'
+    dependsOn 'javafxJmods'
+    inputs.dir jmodsDir
+    inputs.property('modules', runtimeModules)
+    inputs.property('locales', runtimeLocales)
+    inputs.property('jdk', packagingJdk.map { it.path })
+    outputs.dir runtimeDir
+    doFirst {
+        def jdkJmods = new File(packagingJdk.get(), 'jmods')
+        if (!jdkJmods.isDirectory()) {
+            throw new GradleException("The packaging JDK ${packagingJdk.get()} has no jmods folder; use a full JDK 21")
+        }
+        fsOps.delete { delete runtimeDir }
+        executable jdkTool('jlink')
+        args '--module-path', [jdkJmods, jmodsDir.get().asFile].join(File.pathSeparator),
+                '--add-modules', runtimeModules.join(','),
+                '--include-locales', runtimeLocales.join(','),
+                '--strip-debug', '--no-header-files', '--no-man-pages', '--compress=zip-6',
+                '--output', runtimeDir.get().asFile
+    }
+}
+
+// the viewer jar and the jars it needs, without JavaFX: that's in the runtime
+tasks.register('appInput', Sync) {
+    from(project(':viewer:viewer-fx').tasks.named('launcherLibs')) {
+        exclude 'javafx-*'
+    }
+    into appInputDir
+}
+
+// icepdf's licence and NOTICE and the bundled libraries' licences, as lib/legal in the app image; the
+// runtime's own (OpenJDK, OpenJFX) are in lib/runtime/legal
+tasks.register('legal', Sync) {
+    from(rootProject.file('LICENSE'))
+    from(rootProject.file('NOTICE'))
+    from(rootProject.file('licenses')) {
+        into 'licenses'
+    }
+    into legalDir
+}
+
+tasks.register('appImage', Exec) {
+    group = 'distribution'
+    description = 'Builds the viewer as a native application folder with its own Java runtime'
+    dependsOn 'jlinkRuntime', 'appInput', 'legal'
+    inputs.dir runtimeDir
+    inputs.dir legalDir
+    inputs.dir appInputDir
+    inputs.file appIcon
+    inputs.property('version', appVersion)
+    inputs.property('jvmOptions', jvmOptions)
+    outputs.dir appImageDir
+    doFirst {
+        fsOps.delete { delete appImageDir }
+        def viewerJar = appInputDir.get().asFile.listFiles().find { it.name.startsWith('icepdf-viewer-fx-') }
+        executable jdkTool('jpackage')
+        args '--type', 'app-image',
+                '--name', launcherName,
+                '--app-version', appVersion,
+                '--vendor', 'icepdf',
+                '--copyright', 'Apache License, Version 2.0',
+                '--description', appDescription,
+                '--runtime-image', runtimeDir.get().asFile,
+                '--input', appInputDir.get().asFile,
+                '--main-jar', viewerJar.name,
+                '--main-class', mainClass,
+                '--icon', appIcon,
+                '--app-content', legalDir.get().asFile,
+                '--dest', appImageDir.get().asFile
+        jvmOptions.each { args '--java-options', it }
+    }
+}
+
+// The deb's version. Releases are <version>-1. A snapshot is <version>~snapshot.<UTC time>-1 and a release
+// candidate <version>~<type>-1: the tilde sorts before the release, so apt upgrades a snapshot to the
+// release, and the time sorts one snapshot after the one before.
+def debVersion = (VERSION.endsWith('-SNAPSHOT')
+        ? "${appVersion}~snapshot.${new Date().format('yyyyMMddHHmm', TimeZone.getTimeZone('UTC'))}"
+        : RELEASE_TYPE?.trim() ? "${appVersion}~${RELEASE_TYPE.trim().toLowerCase(Locale.ROOT)}" : appVersion) + '-1'
+
+// the tool's path on the PATH, or a failure saying how to get it
+def requireOnPath = { String tool, String hint ->
+    def found = System.getenv('PATH').split(File.pathSeparator).collect { new File(it, tool) }.find { it.canExecute() }
+    if (!found) {
+        throw new GradleException("${tool} isn't on the PATH (${hint})")
+    }
+    found
+}
+
+// The deb is put together here rather than by jpackage, whose deb installs the menu entry and adds any
+// /usr/bin link from its maintainer scripts, so dpkg doesn't know those files and a failed script leaves
+// them behind. Here every file is the package's own; the desktop, icon and mime triggers of the system
+// packages update their caches. The app image goes to /opt/icepdf-viewer as it is.
+def debRootDir = layout.buildDirectory.dir('deb-root')
+def appId = 'io.github.pcorless.icepdf'
+def iconSizes = [16, 24, 32, 48, 64, 128, 256]
+def iconDir = rootProject.file('viewer/viewer-fx/src/main/resources/org/icepdf/fx/images')
+
+tasks.register('debRoot', Sync) {
+    description = 'Lays out the files of the .deb'
+    dependsOn 'appImage'
+    def version = debVersion
+    inputs.property('version', version)
+    inputs.property('maintainer', PACKAGE_MAINTAINER)
+    from(appImageDir.map { it.dir(appName) }) {
+        into "opt/${appName}"
+    }
+    from("linux/${appId}.desktop") {
+        into 'usr/share/applications'
+    }
+    // what software centres show for the package
+    from("linux/${appId}.metainfo.xml") {
+        into 'usr/share/metainfo'
+    }
+    iconSizes.each { size ->
+        from(new File(iconDir, "icepdf-app-icon-${size}x${size}.png")) {
+            into "usr/share/icons/hicolor/${size}x${size}/apps"
+            rename { "${appId}.png" }
+        }
+    }
+    from('linux/icepdf.svg') {
+        into 'usr/share/icons/hicolor/scalable/apps'
+        rename { "${appId}.svg" }
+    }
+    from(licenseFile) {
+        into "usr/share/doc/${appName}"
+        rename { 'copyright' }
+    }
+    from('linux/deb/control') {
+        into 'DEBIAN'
+        // the size is filled in once everything is laid out
+        expand(packageName: appName, version: version, maintainer: PACKAGE_MAINTAINER, homepage: homepage)
+    }
+    into debRootDir
+    dirPermissions { unix('rwxr-xr-x') }
+    // the runtime's legal files are read-only, which a sync over an earlier layout can't overwrite
+    doFirst { fsOps.delete { delete debRootDir } }
+    doLast {
+        def root = debRootDir.get().asFile.toPath()
+        // the viewer on the PATH: icepdf-viewer [file.pdf]
+        def link = root.resolve('usr/bin/icepdf-viewer')
+        java.nio.file.Files.createDirectories(link.parent)
+        java.nio.file.Files.createSymbolicLink(link, java.nio.file.Paths.get("/opt/${appName}/bin/${appName}"))
+
+        // Debian's modes, whatever the build's umask: 755 for folders and programs, 644 for the rest
+        def rwxr_xr_x = java.nio.file.attribute.PosixFilePermissions.fromString('rwxr-xr-x')
+        def rw_r__r__ = java.nio.file.attribute.PosixFilePermissions.fromString('rw-r--r--')
+        java.nio.file.Files.walk(root).withCloseable { paths ->
+            paths.filter { !java.nio.file.Files.isSymbolicLink(it) }.forEach { path ->
+                def executable = java.nio.file.Files.isDirectory(path) ||
+                        java.nio.file.Files.getPosixFilePermissions(path)
+                                .contains(java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE)
+                java.nio.file.Files.setPosixFilePermissions(path, executable ? rwxr_xr_x : rw_r__r__)
+            }
+        }
+
+        // Installed-Size in KiB, and the md5sums debsums and dpkg --verify check against
+        long kib = 0
+        def sums = new StringBuilder()
+        java.nio.file.Files.walk(root).withCloseable { paths ->
+            paths.filter { java.nio.file.Files.isRegularFile(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) }
+                    .filter { !root.relativize(it).startsWith('DEBIAN') }
+                    .sorted()
+                    .forEach { path ->
+                        kib += (java.nio.file.Files.size(path) + 1023).intdiv(1024)
+                        def md5 = MessageDigest.getInstance('MD5')
+                        path.withInputStream { input ->
+                            byte[] buffer = new byte[65536]
+                            int read
+                            while ((read = input.read(buffer)) > 0) {
+                                md5.update(buffer, 0, read)
+                            }
+                        }
+                        sums << md5.digest().encodeHex().toString() << '  ' << root.relativize(path).toString() << '\n'
+                    }
+        }
+        def control = root.resolve('DEBIAN/control').toFile()
+        control.text = control.text.replace('@INSTALLED_SIZE@', String.valueOf(kib))
+        root.resolve('DEBIAN/md5sums').toFile().text = sums.toString()
+    }
+}
+
+// The installed files under a prefix, as a source build installs them: Flathub's (prefix /app), a distro's
+// package or a user's own (~/.local). The app image goes to lib/icepdf-viewer, with bin/icepdf-viewer a
+// relative link to its launcher; the desktop entry, metainfo and icons go under share, as the deb's do.
+//   ./gradlew :packaging:linuxInstall -PinstallPrefix=/app
+tasks.register('linuxInstall', Copy) {
+    group = 'distribution'
+    description = 'Installs the viewer under -PinstallPrefix (bin, lib, share), as a source build does; by default into build/install-root'
+    dependsOn 'appImage'
+    def prefix = providers.gradleProperty('installPrefix')
+    from(appImageDir.map { it.dir(appName) }) {
+        into "lib/${appName}"
+    }
+    from("linux/${appId}.desktop") {
+        into 'share/applications'
+    }
+    from("linux/${appId}.metainfo.xml") {
+        into 'share/metainfo'
+    }
+    iconSizes.each { size ->
+        from(new File(iconDir, "icepdf-app-icon-${size}x${size}.png")) {
+            into "share/icons/hicolor/${size}x${size}/apps"
+            rename { "${appId}.png" }
+        }
+    }
+    from('linux/icepdf.svg') {
+        into 'share/icons/hicolor/scalable/apps'
+        rename { "${appId}.svg" }
+    }
+    from(licenseFile) {
+        into "share/licenses/${appName}"
+        rename { 'LICENSE' }
+    }
+    // an absolute folder; the prefix may hold other things (Flatpak's /app does), which are left alone
+    into prefix.map { file(it) }.orElse(layout.buildDirectory.dir('install-root').map { it.asFile })
+    dirPermissions { unix('rwxr-xr-x') }
+    doFirst {
+        // an install over an earlier one: the runtime's legal files are read-only
+        fsOps.delete { delete new File(destinationDir, "lib/${appName}") }
+    }
+    doLast {
+        def link = new File(destinationDir, "bin/${appName}").toPath()
+        java.nio.file.Files.createDirectories(link.parent)
+        java.nio.file.Files.deleteIfExists(link)
+        java.nio.file.Files.createSymbolicLink(link, java.nio.file.Paths.get("../lib/${appName}/bin/${appName}"))
+    }
+}
+
+tasks.register('linuxDeb', Exec) {
+    group = 'distribution'
+    description = 'Builds the Linux .deb package from the app image'
+    onlyIf('builds only on Linux') { isLinux }
+    dependsOn 'debRoot'
+    def distDir = layout.buildDirectory.dir('dist/deb')
+    inputs.dir debRootDir
+    outputs.dir distDir
+    doFirst {
+        def dpkgDeb = requireOnPath('dpkg-deb', 'a Debian or Ubuntu host has it')
+        fsOps.delete { delete distDir }
+        distDir.get().asFile.mkdirs()
+        executable dpkgDeb
+        args '--root-owner-group', '-Zxz', '--build', debRootDir.get().asFile,
+                new File(distDir.get().asFile, "${appName}_${debVersion}_amd64.deb")
+    }
+}
+
+// The rpm carries the same files as the deb, taken from the deb's layout, and is built by rpmbuild from
+// linux/rpm/icepdf-viewer.spec. Its version is the deb's: Version 8.1.0~snapshot.<time>, Release 1.
+tasks.register('linuxRpm', Exec) {
+    group = 'distribution'
+    description = 'Builds the Linux .rpm package from the app image (needs rpmbuild)'
+    onlyIf('builds only on Linux') { isLinux }
+    dependsOn 'debRoot'
+    def distDir = layout.buildDirectory.dir('dist/rpm')
+    def topDir = layout.buildDirectory.dir('rpmbuild')
+    inputs.dir debRootDir
+    inputs.file 'linux/rpm/icepdf-viewer.spec'
+    outputs.dir distDir
+    doFirst {
+        def rpmbuild = requireOnPath('rpmbuild', 'on Debian/Ubuntu: sudo apt install rpm')
+        fsOps.delete { delete distDir, topDir }
+        def root = debRootDir.get().asFile
+        // the libraries the package carries, which its own sonames needn't be required for, as a POSIX
+        // regular expression with its backslashes doubled, as a spec's macros take them
+        def bundled = fileTree(root) { include '**/*.so', '**/*.so.*' }.files*.name.unique().sort()
+                .collect { it.replaceAll(/[.+]/) { c -> '\\\\' + c } }
+        def spec = new File(topDir.get().asFile, 'SPECS/icepdf-viewer.spec')
+        spec.parentFile.mkdirs()
+        spec.text = file('linux/rpm/icepdf-viewer.spec').text
+                .replace('@BUNDLED_LIBS@', bundled.join('|'))
+                .replace('@NAME@', appName)
+                .replace('@VERSION@', debVersion.replaceFirst(/-1$/, ''))
+                .replace('@HOMEPAGE@', homepage)
+                .replace('@MAINTAINER@', PACKAGE_MAINTAINER)
+                .replace('@ROOT@', root.path)
+                .replace('@LICENSE@', licenseFile.path)
+                .replace('@APP_ID@', appId)
+        executable rpmbuild
+        args '-bb', '--target', 'x86_64',
+                '--define', "_topdir ${topDir.get().asFile}",
+                '--define', "_rpmdir ${distDir.get().asFile}",
+                '--define', '_build_name_fmt %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm',
+                spec
+    }
+}
+
+// ---- AppImage --------------------------------------------------------------------------------------------
+// One file that runs on most Linux distributions without installing: the app image in an AppDir, packed
+// by appimagetool with the AppImage runtime in front. Both are pinned: appimagetool's continuous build
+// changes under us, and it would otherwise download the runtime itself.
+def appImageTools = [
+        'x86_64' : [tool   : 'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0',
+                    runtime: '2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d'],
+        'aarch64': [tool   : 'f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158',
+                    runtime: '00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444']]
+def appImageToolVersion = '1.9.1'
+def appImageRuntimeVersion = '20251108'
+def appImageArch = fxPlatform.endsWith('aarch64') ? 'aarch64' : 'x86_64'
+def appDirDir = layout.buildDirectory.dir('AppDir')
+
+tasks.register('appImageTools') {
+    description = "Downloads appimagetool ${appImageToolVersion} and the AppImage runtime ${appImageRuntimeVersion}"
+    def tool = layout.buildDirectory.file("downloads/appimagetool-${appImageToolVersion}-${appImageArch}.AppImage")
+    def runtime = layout.buildDirectory.file("downloads/appimage-runtime-${appImageRuntimeVersion}-${appImageArch}")
+    outputs.files tool, runtime
+    doLast {
+        def sums = appImageTools[appImageArch]
+        download("https://github.com/AppImage/appimagetool/releases/download/${appImageToolVersion}/appimagetool-${appImageArch}.AppImage",
+                tool.get().asFile, sums.tool)
+        download("https://github.com/AppImage/type2-runtime/releases/download/${appImageRuntimeVersion}/runtime-${appImageArch}",
+                runtime.get().asFile, sums.runtime)
+        tool.get().asFile.setExecutable(true)
+    }
+}
+
+tasks.register('appDir', Sync) {
+    description = 'Lays out the AppImage\'s AppDir'
+    dependsOn 'appImage'
+    from(appImageDir.map { it.dir(appName) }) {
+        into "opt/${appName}"
+    }
+    from('linux/appimage/AppRun')
+    from("linux/${appId}.desktop")
+    // and where installed desktop entries are, which the metainfo's validation looks for
+    from("linux/${appId}.desktop") {
+        into 'usr/share/applications'
+    }
+    // appimagetool checks it against the desktop entry, and AppImage catalogues read it. appimagetool 1.9.1
+    // only looks for the older name, .appdata.xml, which AppStream still reads
+    from("linux/${appId}.metainfo.xml") {
+        into 'usr/share/metainfo'
+        rename { "${appId}.appdata.xml" }
+    }
+    // appimagetool takes the icon the desktop entry names from the AppDir's top, and makes .DirIcon of it
+    from(new File(iconDir, 'icepdf-app-icon-256x256.png')) {
+        rename { "${appId}.png" }
+    }
+    iconSizes.each { size ->
+        from(new File(iconDir, "icepdf-app-icon-${size}x${size}.png")) {
+            into "usr/share/icons/hicolor/${size}x${size}/apps"
+            rename { "${appId}.png" }
+        }
+    }
+    from('linux/icepdf.svg') {
+        into 'usr/share/icons/hicolor/scalable/apps'
+        rename { "${appId}.svg" }
+    }
+    // the AppImage runtime's licences, libfuse's LGPL among them, and where its source is
+    from('linux/appimage/licenses') {
+        into "usr/share/doc/${appName}/appimage-runtime"
+    }
+    into appDirDir
+    doFirst { fsOps.delete { delete appDirDir } }
+    doLast { new File(appDirDir.get().asFile, 'AppRun').setExecutable(true, false) }
+}
+
+tasks.register('appImageBundle', Exec) {
+    group = 'distribution'
+    description = 'Builds the Linux AppImage from the app image'
+    onlyIf('builds only on Linux') { isLinux }
+    dependsOn 'appDir', 'appImageTools'
+    def distDir = layout.buildDirectory.dir('dist/appimage')
+    inputs.dir appDirDir
+    outputs.dir distDir
+    doFirst {
+        fsOps.delete { delete distDir }
+        distDir.get().asFile.mkdirs()
+        def downloads = layout.buildDirectory.dir('downloads').get().asFile
+        executable new File(downloads, "appimagetool-${appImageToolVersion}-${appImageArch}.AppImage")
+        // appimagetool is an AppImage itself: extracting it runs it where FUSE isn't available, as in CI
+        environment 'APPIMAGE_EXTRACT_AND_RUN', '1'
+        environment 'ARCH', appImageArch
+        args '--runtime-file', new File(downloads, "appimage-runtime-${appImageRuntimeVersion}-${appImageArch}"),
+                appDirDir.get().asFile,
+                new File(distDir.get().asFile, "${appName}-${VERSION}-${appImageArch}.AppImage")
+    }
+}
+
+// The app image as a tarball, for systems where an AppImage can't run (no FUSE, as in some containers and
+// locked-down machines): unpack it anywhere and run icepdf-viewer/bin/icepdf-viewer.
+tasks.register('linuxTarGz', Tar) {
+    group = 'distribution'
+    description = 'Packs the Linux app image as a .tar.gz, to run without installing'
+    onlyIf('builds only on Linux') { isLinux }
+    dependsOn 'appImage'
+    from(appImageDir)
+    // Gradle's archives are reproducible by default, which drops the launcher's execute bit: 755 for what's
+    // executable in the app image, 644 for the rest
+    eachFile { details ->
+        def mode = details.file.canExecute() ? 'rwxr-xr-x' : 'rw-r--r--'
+        details.permissions { unix(mode) }
+    }
+    dirPermissions { unix('rwxr-xr-x') }
+    compression = Compression.GZIP
+    archiveFileName = "${appName}-${VERSION}-linux-${fxPlatform.endsWith('aarch64') ? 'aarch64' : 'x64'}.tar.gz"
+    destinationDirectory = layout.buildDirectory.dir('dist/tar')
+}
+
+// ---- Snap ------------------------------------------------------------------------------------------------
+// The Snap Store package: the deb's files dumped into a strict core24 snap that takes GTK and the desktop
+// plugs from the gnome extension. snapProject lays out what snapcraft builds from; linuxSnap runs it.
+def snapProjectDir = layout.buildDirectory.dir('snap')
+// a snap's version is at most 32 characters: the deb's, without the -1 (8.1.0~snapshot.202612161200)
+def snapVersion = debVersion.replaceFirst(/-1$/, '')
+// a snapshot or release candidate is devel, which the store keeps out of the stable and candidate channels
+def snapGrade = VERSION.endsWith('-SNAPSHOT') || RELEASE_TYPE?.trim() ? 'devel' : 'stable'
+
+tasks.register('snapProject', Sync) {
+    description = 'Lays out the snapcraft project the Snap package is built from'
+    dependsOn 'debRoot'
+    inputs.property('version', snapVersion)
+    inputs.property('grade', snapGrade)
+    from(debRootDir) {
+        into 'root'
+        // the snap has its own command (icepdf) and no Debian files
+        exclude 'DEBIAN/**', 'usr/bin/**', "usr/share/applications/${appId}.desktop"
+    }
+    // the menu entry runs the snap's command, with the icon from inside the snap
+    from("linux/${appId}.desktop") {
+        into 'root/usr/share/applications'
+        filter { String line ->
+            line.startsWith('Exec=') ? 'Exec=icepdf %F'
+                    : line.startsWith('TryExec=') ? null
+                    : line.startsWith('Icon=') ? "Icon=\${SNAP}/usr/share/icons/hicolor/scalable/apps/${appId}.svg"
+                    : line
+        }
+    }
+    from('snap/snapcraft.yaml') {
+        into 'snap'
+        filter { String line -> line.replace('@VERSION@', snapVersion).replace('@GRADE@', snapGrade) }
+    }
+    into snapProjectDir
+    // the runtime's legal files are read-only, which a sync over an earlier layout can't overwrite
+    doFirst { fsOps.delete { delete snapProjectDir } }
+}
+
+tasks.register('linuxSnap', Exec) {
+    group = 'distribution'
+    description = 'Builds the Snap package (needs snapcraft, and LXD unless the host is Ubuntu 24.04)'
+    onlyIf('builds only on Linux') { isLinux }
+    dependsOn 'snapProject'
+    def distDir = layout.buildDirectory.dir('dist/snap')
+    inputs.dir snapProjectDir
+    outputs.dir distDir
+    workingDir snapProjectDir
+    doFirst {
+        def snapcraft = requireOnPath('snapcraft', 'sudo snap install snapcraft --classic')
+        fsOps.delete { delete distDir }
+        distDir.get().asFile.mkdirs()
+        executable snapcraft
+        // on Ubuntu 24.04, core24's own release, it builds on the host; elsewhere in an LXD container
+        def ubuntu2404 = new File('/etc/os-release').with { it.exists() && it.text.contains('VERSION_ID="24.04"') }
+        args 'pack', '--output', new File(distDir.get().asFile, "icepdf_${snapVersion}_amd64.snap")
+        if (ubuntu2404 || System.getenv('SNAPCRAFT_DESTRUCTIVE') == '1') args '--destructive-mode'
+    }
+}
+
+// ---- Windows ---------------------------------------------------------------------------------------------
+// The MSI installs per user, without admin rights, into %LOCALAPPDATA%\icepdf, with a Start menu
+// entry, a desktop shortcut and .pdf in "Open with". The upgrade code is fixed for good: it's what makes a
+// newer MSI replace an installed one instead of installing beside it.
+def windowsUpgradeUuid = '5a22da91-b5f8-470a-a9ff-08aabc4c1d38'
+
+tasks.register('windowsMsi', Exec) {
+    group = 'distribution'
+    description = 'Builds the Windows .msi installer from the app image (needs the WiX Toolset 3)'
+    onlyIf('builds only on Windows') { isWindows }
+    dependsOn 'appImage'
+    def distDir = layout.buildDirectory.dir('dist/msi')
+    inputs.dir appImageDir
+    inputs.file 'windows/pdf-association.properties'
+    outputs.dir distDir
+    doFirst {
+        fsOps.delete { delete distDir }
+        executable jdkTool('jpackage')
+        args '--type', 'msi',
+                '--app-image', new File(appImageDir.get().asFile, launcherName),
+                '--name', launcherName,
+                '--app-version', appVersion,
+                '--vendor', 'icepdf',
+                '--description', appDescription,
+                '--about-url', homepage,
+                '--license-file', licenseFile,
+                '--file-associations', file('windows/pdf-association.properties'),
+                '--win-menu', '--win-menu-group', 'icepdf',
+                '--win-shortcut',
+                '--win-dir-chooser',
+                '--win-per-user-install',
+                '--win-upgrade-uuid', windowsUpgradeUuid,
+                '--dest', distDir.get().asFile
+    }
+    // jpackage names it for the product, "icepdf-8.1.0.msi"; named as the other downloads are instead
+    doLast {
+        def msi = distDir.get().asFile.listFiles().find { it.name.endsWith('.msi') }
+        msi.renameTo(new File(msi.parentFile, "${appName}-${VERSION}-windows-x64.msi"))
+    }
+}
+
+tasks.register('windowsZip', Zip) {
+    group = 'distribution'
+    description = 'Zips the Windows app image, to run without installing'
+    onlyIf('builds only on Windows') { isWindows }
+    dependsOn 'appImage'
+    from(appImageDir)
+    archiveFileName = "${appName}-${VERSION}-windows-x64.zip"
+    destinationDirectory = layout.buildDirectory.dir('dist/zip')
+}
